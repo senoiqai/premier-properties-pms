@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none">
+  <rect width="800" height="500" fill="#F7F5F0"/>
+  <rect x="0" y="345" width="800" height="155" fill="#DCD6CC"/>
+  <rect x="80" y="90" width="640" height="190" rx="6" fill="#FFFFFF" stroke="#E5E0D8" stroke-width="3"/>
+  <rect x="100" y="110" width="140" height="150" rx="4" fill="#0B1F3B" opacity="0.9"/>
+  <rect x="260" y="110" width="240" height="70" rx="4" fill="#F4EFE6" stroke="#D5CBB8" stroke-width="2"/>
+  <rect x="260" y="195" width="240" height="65" rx="4" fill="#E9E4DC"/>
+  <rect x="520" y="110" width="180" height="150" rx="4" fill="#D9E8F6" stroke="#B08D57" stroke-width="3"/>
+  <rect x="190" y="315" width="420" height="80" rx="8" fill="#FFFFFF" stroke="#0B1F3B" stroke-width="2"/>
+  <rect x="180" y="305" width="440" height="16" rx="4" fill="#B08D57"/>
+  <text x="40" y="54" fill="#0B1F3B" font-family="system-ui, sans-serif" font-size="18" font-weight="600" opacity="0.7">Open-Plan Kitchen &amp; Dining</text>
+</svg>

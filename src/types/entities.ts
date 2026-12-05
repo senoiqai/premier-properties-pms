@@ -128,7 +128,24 @@ export interface Property {
   updatedAt: string;
 }
 
-export type UnitStatus = "Occupied" | "Vacant" | "Under Maintenance" | "Reserved";
+export type UnitStatus =
+  | "Occupied"
+  | "Available"
+  | "Vacant"
+  | "Under Maintenance"
+  | "On Hold"
+  | "Reserved";
+
+export type UnitRoomType =
+  | "Studio"
+  | "1 Bedroom"
+  | "2 Bedroom"
+  | "3 Bedroom"
+  | "1 Bed Flat"
+  | "2 Bed Flat"
+  | "3 Bed Flat"
+  | "En-suite Room"
+  | "Whole House";
 
 export interface Unit {
   id: string;
@@ -139,10 +156,13 @@ export interface Unit {
   branchName: string;
   unitNumber: string;
   floor: string;
-  type: "Studio" | "1 Bed Flat" | "2 Bed Flat" | "3 Bed Flat" | "En-suite Room" | "Whole House";
+  type: UnitRoomType;
   bedrooms: number;
   bathrooms: number;
   monthlyRent: number;
+  targetRent?: number;
+  currentRent?: number | null;
+  voidDays?: number | null;
   depositAmount: number;
   status: UnitStatus;
   tenantId: string | null;
@@ -396,6 +416,20 @@ export interface SystemSettings {
   emailDigestEnabled: boolean;
   smsUrgentAlertsEnabled: boolean;
   autoAssignMaintenance: boolean;
+}
+
+export interface DashboardSummary {
+  overdueRentsCount: number;
+  openMaintenanceCount: number;
+  expiringCertificates30dCount: number;
+  expiringLeasesCount: number;
+  inspectionsDueThisMonthCount: number;
+  incompletePropertiesCount: number;
+  availableVacantCount: number;
+  activePropertiesCount: number;
+  unavailablePropertiesCount: number;
+  councilPlacementsCount: number;
+  privateTenanciesCount: number;
 }
 
 export interface PaginatedResponse<T> {

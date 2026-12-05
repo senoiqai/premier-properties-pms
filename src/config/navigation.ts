@@ -11,14 +11,6 @@ export interface NavItem {
 
 export const PRIMARY_NAV_ITEMS: NavItem[] = [
   {
-    id: "dashboard",
-    label: "Dashboard",
-    shortLabel: "Dashboard",
-    href: "/dashboard",
-    permission: "dashboard:view",
-    matchPrefixes: ["/dashboard"],
-  },
-  {
     id: "properties",
     label: "Properties",
     shortLabel: "Properties",
