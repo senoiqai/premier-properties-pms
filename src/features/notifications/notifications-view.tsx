@@ -1,125 +1,325 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { Bell, CheckCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Bell,
+  Calendar,
+  Check,
+  CheckCheck,
+  MailOpen,
+  MapPin,
+  Users,
+} from "lucide-react";
 import { toast } from "sonner";
-import { PageHeader } from "@/components/layout/page-header";
-import { ModuleRouteTabs } from "@/components/navigation/module-tabs";
-import { EmptyState, LoadingSkeleton } from "@/components/shared/state-views";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { FILES_TABS } from "@/features/documents/files-view";
-import { notificationsService } from "@/services/api";
-import type { NotificationItem } from "@/types/entities";
+import { EmptyState } from "@/components/shared/state-views";
+import {
+  FilesModuleTabs,
+  FilesPageHeader,
+} from "@/features/documents/components/files-module-shell";
+import { useFilesNotifications } from "@/features/documents/context/files-notifications-context";
+import {
+  DailyDigestToggle,
+  NotificationCategoryIcon,
+  NotificationDetailDialog,
+  NotificationStatusBadge,
+} from "@/features/notifications/components/notification-components";
+import type {
+  NotificationFilterCategory,
+  NotificationRecord,
+} from "@/features/documents/data/files-notifications-data";
 import { cn } from "@/lib/utils";
 
+type NotificationFilterValue =
+  | "All"
+  | "Unread"
+  | "Read"
+  | NotificationFilterCategory;
+
+const NOTIFICATION_FILTER_OPTIONS: NotificationFilterValue[] = [
+  "All",
+  "Unread",
+  "Read",
+  "Expiring Certificates",
+  "Overdue Rent",
+  "Maintenance",
+  "Lease / Contract Expiries",
+  "Inspections",
+  "Other",
+];
+
 export function NotificationsView() {
-  const [items, setItems] = useState<NotificationItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"All" | "Unread" | NotificationItem["category"]>("All");
+  const router = useRouter();
+  const {
+    notifications,
+    unreadCount,
+    dailyDigestEnabled,
+    markNotificationRead,
+    toggleNotificationRead,
+    markAllNotificationsRead,
+    setDailyDigestEnabled,
+  } = useFilesNotifications();
 
-  useEffect(() => {
-    notificationsService
-      .list()
-      .then(setItems)
-      .finally(() => setLoading(false));
-  }, []);
+  const [filter, setFilter] = useState<NotificationFilterValue>("All");
+  const [detailTarget, setDetailTarget] = useState<NotificationRecord | null>(null);
 
-  const filtered = useMemo(() => {
-    if (filter === "All") return items;
-    if (filter === "Unread") return items.filter((n) => !n.read);
-    return items.filter((n) => n.category === filter);
-  }, [items, filter]);
+  const filteredNotifications = useMemo(() => {
+    return notifications.filter((n) => {
+      if (filter === "All") return true;
+      if (filter === "Unread") return !n.read;
+      if (filter === "Read") return n.read;
+      return n.category === filter;
+    });
+  }, [notifications, filter]);
 
-  const handleMarkAllRead = async () => {
-    const updated = await notificationsService.markAllRead();
-    setItems(updated);
+  const handleViewRecord = (notification: NotificationRecord) => {
+    if (!notification.read) {
+      markNotificationRead(notification.id);
+    }
+    if (notification.viewRecordHref) {
+      router.push(notification.viewRecordHref);
+    } else {
+      setDetailTarget({ ...notification, read: true });
+    }
+  };
+
+  const handleToggleDigest = (checked: boolean) => {
+    setDailyDigestEnabled(checked);
+    toast.success(
+      checked
+        ? "Daily Digest Emails enabled (stored in local preferences)"
+        : "Daily Digest Emails disabled (stored in local preferences)"
+    );
+  };
+
+  const handleMarkAllRead = () => {
+    markAllNotificationsRead();
     toast.success("All notifications marked as read");
   };
 
-  const handleMarkRead = async (id: string) => {
-    const updated = await notificationsService.markRead(id);
-    setItems(updated);
-  };
-
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Notifications"
-        subtitle="Real-time operational alerts for compliance expiries, urgent repairs, arrears, and keys."
-        icon={<Bell className="h-5 w-5" aria-hidden="true" />}
-        actions={
-          <Button variant="outline" onClick={handleMarkAllRead}>
-            <CheckCheck className="h-4 w-4" aria-hidden="true" />
-            Mark All Read
-          </Button>
-        }
-      />
+    <div className="space-y-5">
+      {/* Shared Module Header & Tabs */}
+      <FilesPageHeader />
+      <FilesModuleTabs />
 
-      <ModuleRouteTabs items={FILES_TABS} ariaLabel="Files and notifications sections" />
-
-      <Card className="p-5 space-y-4">
-        <div role="tablist" aria-label="Notification filter" className="tabs-scroll-row gap-1.5">
-          {(["All", "Unread", "Compliance", "Maintenance", "Finance", "Tenancy"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={filter === tab}
-              onClick={() => setFilter(tab)}
+      {/* Notifications Sub-Header & Preferences Bar */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold text-[#102541]">Notifications</h2>
+            <span
               className={cn(
-                "shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-medium cursor-pointer",
-                filter === tab
-                  ? "bg-[#0B1F3B] text-white"
-                  : "bg-[#F4EFE6] text-[#2F2F2F] hover:bg-[#EAE2D3]"
+                "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold",
+                unreadCount > 0
+                  ? "bg-[#FEF3C7] text-[#92400E]"
+                  : "bg-[#DCFCE7] text-[#16A34A]"
               )}
             >
-              {tab}
-            </button>
-          ))}
+              {unreadCount > 0 ? `${unreadCount} Unread` : "All Caught Up"}
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm text-[#667085]">
+            Important updates for your assigned properties and tasks.
+          </p>
         </div>
 
-        {loading ? (
-          <LoadingSkeleton rows={4} />
-        ) : filtered.length === 0 ? (
-          <EmptyState title="No notifications" description="You are all caught up in this category." />
-        ) : (
-          <div className="divide-y divide-[#F0ECE4]">
-            {filtered.map((n) => (
-              <div
-                key={n.id}
-                className={cn(
-                  "flex flex-col justify-between gap-3 rounded-lg px-4 py-4 sm:flex-row sm:items-center",
-                  !n.read && "bg-[#FAF7F2]"
-                )}
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-[#F4EFE6] px-2 py-0.5 text-[11px] font-semibold text-[#8E6F3E]">
-                      {n.category}
-                    </span>
-                    <h3 className="text-sm font-semibold text-[#0B1F3B]">{n.title}</h3>
-                    {!n.read && <span className="h-2 w-2 rounded-full bg-[#B08D57]" />}
-                  </div>
-                  <p className="text-sm text-[#6B7280]">{n.message}</p>
-                  <p className="text-xs text-[#8A8F98]">{n.timestamp}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {!n.read && (
-                    <Button variant="ghost" size="sm" onClick={() => handleMarkRead(n.id)}>
-                      Mark Read
-                    </Button>
-                  )}
-                  <Button variant="outline" size="sm" asChild>
-                    <Link href={n.href}>Open Module</Link>
-                  </Button>
-                </div>
-              </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <DailyDigestToggle
+            enabled={dailyDigestEnabled}
+            onToggle={handleToggleDigest}
+          />
+
+          <select
+            aria-label="Filter notifications"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as NotificationFilterValue)}
+            className="h-10 min-w-[190px] rounded-xl border border-[#DCD6CC] bg-white px-3 text-sm font-medium text-[#252B35] shadow-2xs focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#102541]/15"
+          >
+            {NOTIFICATION_FILTER_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
             ))}
+          </select>
+
+          {unreadCount > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleMarkAllRead}
+              className="h-10 rounded-xl border-[#DCD6CC] bg-white px-3.5 text-xs font-semibold text-[#102541] hover:bg-[#FAF8F4]"
+            >
+              <CheckCheck className="h-4 w-4" aria-hidden="true" />
+              Mark All Read
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Notifications Table Card */}
+      <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-2xs">
+        {filteredNotifications.length === 0 ? (
+          <div className="p-8">
+            <EmptyState
+              icon={<Bell className="h-6 w-6" />}
+              title="No notifications in this view"
+              description="Try selecting All notifications or another category filter."
+              action={
+                <Button variant="outline" onClick={() => setFilter("All")}>
+                  Show All Notifications
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#E5E7EB] bg-[#F1F3F6] text-[#252B35]">
+                  <th className="px-5 py-3.5 font-semibold">Notification</th>
+                  <th className="px-4 py-3.5 font-semibold">Related Record</th>
+                  <th className="px-4 py-3.5 font-semibold">Recipient / Department</th>
+                  <th className="px-4 py-3.5 font-semibold">Date &amp; Time</th>
+                  <th className="px-4 py-3.5 text-center font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF0F4]">
+                {filteredNotifications.map((item) => (
+                  <tr
+                    key={item.id}
+                    className={cn(
+                      "transition-colors hover:bg-[#FAF8F4]",
+                      !item.read && "bg-[#FFFDF9]"
+                    )}
+                  >
+                    {/* Notification cell */}
+                    <td className="px-5 py-4">
+                      <div className="flex items-start gap-3">
+                        <span
+                          aria-label={item.read ? "Read" : "Unread"}
+                          className={cn(
+                            "mt-4 h-2.5 w-2.5 shrink-0 rounded-full",
+                            !item.read ? "bg-[#D97706]" : "bg-[#E5E7EB]"
+                          )}
+                        />
+                        <NotificationCategoryIcon notification={item} />
+                        <div className="min-w-0 space-y-1">
+                          <NotificationStatusBadge
+                            label={item.badgeLabel}
+                            severity={item.severity}
+                          />
+                          <p
+                            className={cn(
+                              "text-sm leading-snug text-[#252B35]",
+                              !item.read ? "font-bold" : "font-medium"
+                            )}
+                          >
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-[#667085]">{item.description}</p>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Related Record cell */}
+                    <td className="px-4 py-4 align-middle whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5 text-sm">
+                        <MapPin
+                          className="h-4 w-4 shrink-0 text-[#667085]"
+                          aria-hidden="true"
+                        />
+                        {item.relatedPropertyHref ? (
+                          <Link
+                            href={item.relatedPropertyHref}
+                            onClick={() => !item.read && markNotificationRead(item.id)}
+                            className="font-medium text-[#2563EB] underline underline-offset-2 hover:text-[#102541]"
+                          >
+                            {item.relatedLabel}
+                          </Link>
+                        ) : (
+                          <span className="font-medium text-[#252B35]">
+                            {item.relatedLabel}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {/* Recipient / Department cell */}
+                    <td className="px-4 py-4 align-middle">
+                      <span className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#252B35]">
+                        <Users
+                          className="h-3.5 w-3.5 shrink-0 text-[#667085]"
+                          aria-hidden="true"
+                        />
+                        {item.recipientDepartment}
+                      </span>
+                    </td>
+
+                    {/* Date & Time cell */}
+                    <td className="px-4 py-4 align-middle whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2 text-xs text-[#252B35]">
+                        <Calendar
+                          className="h-4 w-4 shrink-0 text-[#667085]"
+                          aria-hidden="true"
+                        />
+                        <span>{item.dateTimeLabel}</span>
+                      </div>
+                    </td>
+
+                    {/* Action cell */}
+                    <td className="px-4 py-4 align-middle">
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleViewRecord(item)}
+                          className="inline-flex items-center justify-center rounded-full border border-[#B8955C] bg-[#FBF7F0] px-4 py-1.5 text-xs font-semibold text-[#102541] transition-colors hover:bg-[#B8955C] hover:text-white whitespace-nowrap cursor-pointer"
+                        >
+                          View Record
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleNotificationRead(item.id);
+                            toast.success(
+                              item.read
+                                ? "Marked notification as unread"
+                                : "Marked notification as read"
+                            );
+                          }}
+                          title={item.read ? "Mark as unread" : "Mark as read"}
+                          aria-label={item.read ? "Mark as unread" : "Mark as read"}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#667085] transition-colors hover:border-[#102541] hover:text-[#102541] cursor-pointer"
+                        >
+                          {item.read ? (
+                            <MailOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-      </Card>
+      </div>
+
+      {/* Notification Detail Dialog (for unsupported destinations or direct inspection) */}
+      <NotificationDetailDialog
+        notification={detailTarget}
+        onOpenChange={(open) => !open && setDetailTarget(null)}
+        onMarkRead={(id) => {
+          markNotificationRead(id);
+          setDetailTarget((prev) => (prev ? { ...prev, read: true } : null));
+          toast.success("Marked notification as read");
+        }}
+      />
     </div>
   );
 }

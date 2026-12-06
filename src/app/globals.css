@@ -1,34 +1,34 @@
 @import "tailwindcss";
 
 :root {
-  --navy: #0B1F3B;
-  --navy-hover: #132F57;
-  --cream: #F4EFE6;
-  --cream-subtle: #F8F5EF;
-  --gold: #B08D57;
-  --gold-hover: #9C7B48;
-  --charcoal: #2F2F2F;
-  --grey: #8A8F98;
+  --navy: #102541;
+  --navy-hover: #19365E;
+  --cream: #F5F1E9;
+  --cream-subtle: #FAF8F4;
+  --gold: #B8955C;
+  --gold-hover: #A3814B;
+  --charcoal: #252B35;
+  --grey: #6B7280;
 
-  --background: #F4EFE6;
-  --foreground: #2F2F2F;
+  --background: #F5F1E9;
+  --foreground: #252B35;
   --card: #FFFFFF;
-  --card-foreground: #2F2F2F;
+  --card-foreground: #252B35;
   --popover: #FFFFFF;
-  --popover-foreground: #2F2F2F;
-  --primary: #0B1F3B;
+  --popover-foreground: #252B35;
+  --primary: #102541;
   --primary-foreground: #FFFFFF;
-  --secondary: #F4EFE6;
-  --secondary-foreground: #0B1F3B;
-  --muted: #F3F0EA;
+  --secondary: #F5F1E9;
+  --secondary-foreground: #102541;
+  --muted: #F1F3F6;
   --muted-foreground: #6B7280;
-  --accent: #B08D57;
+  --accent: #B8955C;
   --accent-foreground: #FFFFFF;
-  --destructive: #C62828;
+  --destructive: #DC2626;
   --destructive-foreground: #FFFFFF;
-  --border: #E5E0D8;
-  --input: #DCD6CC;
-  --ring: #0B1F3B;
+  --border: #E5E7EB;
+  --input: #D1D5DB;
+  --ring: #102541;
   --radius: 0.625rem;
 }
 

@@ -198,39 +198,39 @@ export function TopNavbar() {
     prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#0B1F3B] text-white shadow-sm">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-4 sm:px-6">
-        {/* Brand mark */}
-        <div className="flex items-center gap-3 shrink-0">
+    <header className="sticky top-0 z-40 w-full border-b border-white/10 bg-[#102541] text-white shadow-sm">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+        {/* Official Premier Properties Logo (far left, vertically centred) */}
+        <div className="flex items-center shrink-0">
           <Link
             href="/dashboard"
             aria-label="Premier Properties Dashboard"
-            title="Dashboard"
+            title="Premier Properties — Dashboard"
             aria-current={pathname === "/dashboard" ? "page" : undefined}
-            className="flex items-center gap-2 rounded-lg p-1 transition-opacity hover:opacity-90"
+            className="flex items-center rounded-lg py-1 pr-1 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8955C]"
           >
-            <BrandLogo variant="light" />
+            <BrandLogo variant="light" layout="navbar" />
           </Link>
         </div>
 
-        {/* Desktop Primary Horizontal Navigation (matching approved Figma top bar) */}
+        {/* Desktop Primary Horizontal Navigation */}
         <nav
           aria-label="Primary"
-          className="hidden xl:flex items-center justify-center gap-1 overflow-x-auto"
+          className="hidden xl:flex min-w-0 flex-1 items-center justify-center"
         >
-          <ul className="flex items-center gap-1">
+          <ul className="flex items-center gap-0.5 2xl:gap-1.5">
             {visibleNavItems.map((item) => {
               const active = isRouteActive(item.matchPrefixes);
               return (
-                <li key={item.id}>
+                <li key={item.id} className="shrink-0">
                   <Link
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "inline-flex items-center rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap",
+                      "inline-flex h-9 items-center rounded-md px-2.5 2xl:px-3 text-[13px] font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8955C]",
                       active
-                        ? "bg-[#B08D57] text-white shadow-xs ring-1 ring-[#C9A66B]/40"
-                        : "text-white/85 hover:bg-white/10 hover:text-white"
+                        ? "bg-[#B8955C] text-white shadow-xs ring-1 ring-[#D4B47B]/35"
+                        : "text-white/90 hover:bg-white/10 hover:text-white"
                     )}
                   >
                     {item.shortLabel}
@@ -242,14 +242,14 @@ export function TopNavbar() {
         </nav>
 
         {/* Right utility controls: Search, Quick Add, Notifications, Profile, Mobile Menu */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {/* Global Search */}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Global search (Ctrl+K)"
             title="Search (Ctrl+K)"
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/15 bg-white/8 px-2.5 text-xs text-white/85 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/15 bg-white/8 px-2.5 text-xs font-medium text-white/90 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
             <span className="hidden md:inline">Search</span>
@@ -266,7 +266,7 @@ export function TopNavbar() {
                   type="button"
                   aria-label="Quick add"
                   title="Quick Add"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#B08D57] text-white transition-colors hover:bg-[#9C7B48] cursor-pointer"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#B8955C] text-white transition-colors hover:bg-[#A3814B] shadow-xs cursor-pointer"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -280,8 +280,8 @@ export function TopNavbar() {
                     onClick={() => router.push(action.href)}
                     className="flex flex-col items-start gap-0.5 py-2.5"
                   >
-                    <span className="font-medium text-[#0B1F3B]">{action.label}</span>
-                    <span className="text-xs text-[#8A8F98]">{action.description}</span>
+                    <span className="font-medium text-[#102541]">{action.label}</span>
+                    <span className="text-xs text-[#6B7280]">{action.description}</span>
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -299,7 +299,7 @@ export function TopNavbar() {
                 <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
                 {unreadCount > 0 && (
                   <span
-                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#B08D57] ring-2 ring-[#0B1F3B]"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#B8955C] ring-2 ring-[#102541]"
                     aria-hidden="true"
                   />
                 )}
@@ -459,9 +459,9 @@ export function TopNavbar() {
         <nav
           id="mobile-primary-nav"
           aria-label="Mobile navigation"
-          className="border-t border-white/10 bg-[#0B1F3B] px-4 pb-4 pt-3 xl:hidden"
+          className="border-t border-white/10 bg-[#102541] px-4 pb-4 pt-3 xl:hidden"
         >
-          <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-5">
             {visibleNavItems.map((item) => {
               const active = isRouteActive(item.matchPrefixes);
               return (
@@ -473,11 +473,11 @@ export function TopNavbar() {
                     className={cn(
                       "block rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                       active
-                        ? "bg-[#B08D57] text-white"
-                        : "text-white/85 hover:bg-white/10 hover:text-white"
+                        ? "bg-[#B8955C] text-white shadow-xs"
+                        : "text-white/90 hover:bg-white/10 hover:text-white"
                     )}
                   >
-                    {item.label}
+                    {item.shortLabel}
                   </Link>
                 </li>
               );

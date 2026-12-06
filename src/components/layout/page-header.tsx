@@ -23,17 +23,19 @@ export function PageHeader({
         className
       )}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-3.5">
         {icon && (
-          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#B08D57]/12 text-[#B08D57]">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#B8955C]/25 bg-[#F7EFE1] text-[#B8955C]">
             {icon}
           </div>
         )}
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3B] sm:text-[26px]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#102541] leading-tight sm:text-[28px]">
             {title}
           </h1>
-          {subtitle && <p className="mt-0.5 text-sm text-[#6E6A63]">{subtitle}</p>}
+          {subtitle && (
+            <p className="mt-1 text-sm text-[#6B7280] leading-snug">{subtitle}</p>
+          )}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}

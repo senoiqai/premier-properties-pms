@@ -17,7 +17,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full bg-[#F4EFE6] text-[#2F2F2F] flex flex-col">
+      <body className="min-h-full bg-[#F5F1E9] text-[#252B35] flex flex-col">
         <AuthProvider>
           <BranchProvider>
             {children}

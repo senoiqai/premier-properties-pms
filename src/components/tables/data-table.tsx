@@ -175,18 +175,16 @@ export function DataTable<TData extends RowData>({
           tabIndex={0}
           role="region"
           aria-labelledby={captionId}
-          className="table-scroll-region rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B08D57]"
+          className="table-scroll-region rounded-xl border border-[#E5E7EB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8955C]"
         >
-          <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-sm">
+          <table className="w-full min-w-[680px] border-separate border-spacing-0 text-left text-sm">
             <caption id={captionId} className="sr-only">
               {caption}
             </caption>
             <thead>
               {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id} className="bg-[#F4EFE6]">
-                  {headerGroup.headers.map((header, idx) => {
-                    const isFirst = idx === 0;
-                    const isLast = idx === headerGroup.headers.length - 1;
+                <tr key={headerGroup.id} className="bg-[#F1F3F6]">
+                  {headerGroup.headers.map((header) => {
                     const canSort = header.column.getCanSort();
                     const sortDir = header.column.getIsSorted();
                     const ariaSort =
@@ -206,16 +204,14 @@ export function DataTable<TData extends RowData>({
                         scope="col"
                         aria-sort={ariaSort}
                         className={cn(
-                          "sticky top-0 z-10 bg-[#F4EFE6] text-xs font-semibold text-[#5C5346] whitespace-nowrap",
-                          isFirst && "rounded-l-lg",
-                          isLast && "rounded-r-lg",
+                          "sticky top-0 z-10 border-b border-[#E5E7EB] bg-[#F1F3F6] text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap",
                           canSort ? "p-0" : "px-4 py-3"
                         )}
                       >
                         {header.isPlaceholder ? null : canSort ? (
                           <button
                             type="button"
-                            aria-description="Sortable"
+                            title={`Sort by ${headerText}`}
                             onClick={() =>
                               handleSortClick(
                                 headerText,
@@ -223,17 +219,17 @@ export function DataTable<TData extends RowData>({
                                 header.column.getToggleSortingHandler()
                               )
                             }
-                            className="inline-flex min-h-[40px] w-full items-center gap-1.5 px-4 py-2.5 text-left text-xs font-semibold text-[#5C5346] hover:text-[#0B1F3B] cursor-pointer"
+                            className="inline-flex min-h-[42px] w-full items-center gap-1.5 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-[#252B35] hover:text-[#102541] cursor-pointer"
                           >
                             <span>
                               {flexRender(header.column.columnDef.header, header.getContext())}
                             </span>
                             {sortDir === "asc" ? (
-                              <ArrowUp className="h-3.5 w-3.5 text-[#0B1F3B]" aria-hidden="true" />
+                              <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[#B8955C]" aria-hidden="true" />
                             ) : sortDir === "desc" ? (
-                              <ArrowDown className="h-3.5 w-3.5 text-[#0B1F3B]" aria-hidden="true" />
+                              <ArrowDown className="h-3.5 w-3.5 shrink-0 text-[#B8955C]" aria-hidden="true" />
                             ) : (
-                              <ArrowUpDown className="h-3 w-3 opacity-45" aria-hidden="true" />
+                              <ArrowUpDown className="h-3 w-3 shrink-0 opacity-45" aria-hidden="true" />
                             )}
                           </button>
                         ) : (
@@ -245,20 +241,20 @@ export function DataTable<TData extends RowData>({
                 </tr>
               ))}
             </thead>
-            <tbody className="divide-y divide-[#F0ECE4]">
+            <tbody className="divide-y divide-[#E5E7EB]">
               {currentRows.map((row) => (
                 <tr
                   key={row.id}
                   onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                   className={cn(
-                    "transition-colors hover:bg-[#FAF7F2]",
+                    "bg-white transition-colors hover:bg-[#FAF8F4]",
                     onRowClick && "cursor-pointer"
                   )}
                 >
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="border-b border-[#F0ECE4] px-4 py-3.5 text-sm text-[#2F2F2F] align-middle"
+                      className="border-b border-[#E5E7EB] px-4 py-3.5 text-sm text-[#252B35] align-middle"
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>

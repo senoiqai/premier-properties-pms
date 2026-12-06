@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Settings } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Building2, FileText, Settings, Shield, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { ModuleRouteTabs } from "@/components/navigation/module-tabs";
@@ -13,17 +14,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useAdminStore } from "@/features/administration/context/admin-store-context";
+import { ADMIN_ROLES } from "@/features/administration/data/admin-module-data";
 import { adminService } from "@/services/api";
 import type { SystemSettings } from "@/types/entities";
 
 export const ADMIN_TABS = [
   { label: "Admin Settings", href: "/admin" },
-  { label: "Branches", href: "/branches" },
-  { label: "Employees", href: "/employees" },
+  { label: "Employee Management", href: "/admin/employees" },
   { label: "Roles & Permissions", href: "/admin/roles" },
+  { label: "Activity / Audit Log", href: "/admin/audit-log" },
+  { label: "Branch Management", href: "/admin/branches" },
 ];
 
 export function AdminSettingsView() {
+  const { employees, branches, auditLogs } = useAdminStore();
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -54,6 +59,113 @@ export function AdminSettingsView() {
         />
 
         <ModuleRouteTabs items={ADMIN_TABS} ariaLabel="Administration sections" />
+
+        {/* Administration Quick Navigation Hub */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Link
+            href="/admin/employees"
+            className="group flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-xs transition-all hover:border-[#B8955C] hover:shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#F7EFE1] text-[#B8955C]">
+                <Users className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <span className="rounded-full bg-[#F1F3F6] px-2.5 py-0.5 text-xs font-semibold text-[#102541]">
+                {employees.length} Staff
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="font-semibold text-[#102541] group-hover:text-[#B8955C]">
+                Employee Management
+              </p>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Manage staff accounts, roles, and branch assignments.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#102541] group-hover:text-[#B8955C]">
+              Open directory
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </Link>
+
+          <Link
+            href="/admin/roles"
+            className="group flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-xs transition-all hover:border-[#B8955C] hover:shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#EBF2FF] text-[#102541]">
+                <Shield className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <span className="rounded-full bg-[#F1F3F6] px-2.5 py-0.5 text-xs font-semibold text-[#102541]">
+                {ADMIN_ROLES.length} Roles
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="font-semibold text-[#102541] group-hover:text-[#B8955C]">
+                Roles &amp; Permissions
+              </p>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Configure module-level View, Create, Edit, Delete, and Export access.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#102541] group-hover:text-[#B8955C]">
+              Configure matrix
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </Link>
+
+          <Link
+            href="/admin/audit-log"
+            className="group flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-xs transition-all hover:border-[#B8955C] hover:shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#FEF3C7] text-[#D97706]">
+                <FileText className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <span className="rounded-full bg-[#F1F3F6] px-2.5 py-0.5 text-xs font-semibold text-[#102541]">
+                {auditLogs.length} Events
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="font-semibold text-[#102541] group-hover:text-[#B8955C]">
+                Activity / Audit Log
+              </p>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Read-only operational audit trail restricted to Director accounts.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#102541] group-hover:text-[#B8955C]">
+              Inspect audit trail
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </Link>
+
+          <Link
+            href="/admin/branches"
+            className="group flex flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-xs transition-all hover:border-[#B8955C] hover:shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#DCFCE7] text-[#16A34A]">
+                <Building2 className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <span className="rounded-full bg-[#F1F3F6] px-2.5 py-0.5 text-xs font-semibold text-[#102541]">
+                {branches.filter((b) => b.status === "Active").length} Active
+              </span>
+            </div>
+            <div className="mt-3">
+              <p className="font-semibold text-[#102541] group-hover:text-[#B8955C]">
+                Branch Management
+              </p>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Manage offices, assigned staff, branch properties, and performance.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#102541] group-hover:text-[#B8955C]">
+              Manage branches
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </Link>
+        </div>
 
         {!settings ? (
           <Card>

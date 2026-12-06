@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Building2, Plus, RotateCcw } from "lucide-react";
+import { Building2, Eye, Plus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
@@ -272,7 +272,9 @@ export function PropertyPortfolioView() {
         accessorKey: "code",
         header: "ID",
         cell: ({ row }) => (
-          <span className="font-semibold text-[#0B1F3B]">{row.original.code}</span>
+          <span className="font-mono text-xs font-semibold text-[#102541] whitespace-nowrap">
+            {row.original.code}
+          </span>
         ),
       },
       {
@@ -281,7 +283,8 @@ export function PropertyPortfolioView() {
         cell: ({ row }) => (
           <Link
             href={`/properties/${row.original.id}`}
-            className="font-semibold text-[#0B1F3B] hover:text-[#B08D57] transition-colors"
+            className="block max-w-[260px] truncate font-semibold text-[#102541] transition-colors hover:text-[#B8955C]"
+            title={row.original.title}
           >
             {row.original.title}
           </Link>
@@ -290,21 +293,36 @@ export function PropertyPortfolioView() {
       {
         accessorKey: "type",
         header: "Type",
-        cell: ({ row }) => <span className="font-medium text-[#2F2F2F]">{row.original.type}</span>,
+        cell: ({ row }) => (
+          <span className="text-sm font-medium text-[#252B35] whitespace-nowrap">
+            {row.original.type}
+          </span>
+        ),
       },
       {
         accessorKey: "unitCount",
         header: "Units",
         cell: ({ row }) => (
-          <span className="text-[#6B7280]">{row.original.unitCount > 0 ? row.original.unitCount : "-"}</span>
+          <span className="inline-block min-w-[2rem] text-center text-sm font-medium text-[#6B7280] tabular-nums">
+            {row.original.unitCount > 0 ? row.original.unitCount : "—"}
+          </span>
         ),
       },
       {
         accessorKey: "openMaintenanceCount",
         header: "Maintenance",
         cell: ({ row }) => (
-          <span className={row.original.openMaintenanceCount > 0 ? "font-medium text-amber-700" : "text-[#8A8F98]"}>
-            {row.original.openMaintenanceCount > 0 ? `${row.original.openMaintenanceCount} open` : "-"}
+          <span
+            className={cn(
+              "text-sm whitespace-nowrap",
+              row.original.openMaintenanceCount > 0
+                ? "font-medium text-[#B45309]"
+                : "text-[#6B7280]"
+            )}
+          >
+            {row.original.openMaintenanceCount > 0
+              ? `${row.original.openMaintenanceCount} open`
+              : "—"}
           </span>
         ),
       },
@@ -312,15 +330,36 @@ export function PropertyPortfolioView() {
         accessorKey: "activeTenantName",
         header: "Tenant",
         cell: ({ row }) => (
-          <span className="text-[#2F2F2F]">{row.original.activeTenantName ?? "-"}</span>
+          <span className="block max-w-[160px] truncate text-sm text-[#252B35]">
+            {row.original.activeTenantName ?? (
+              <span className="text-[#6B7280]">—</span>
+            )}
+          </span>
         ),
       },
       {
         accessorKey: "occupancyStatus",
         header: "Status",
-        cell: ({ row }) => (
-          <StatusBadge status={row.original.occupancyStatus} variant="text" />
-        ),
+        cell: ({ row }) => {
+          const displayStatus =
+            row.original.portfolioStatus === "Archived"
+              ? "Archived"
+              : row.original.portfolioStatus === "Incomplete"
+                ? "Incomplete"
+                : row.original.occupancyStatus;
+          return (
+            <StatusBadge
+              status={displayStatus}
+              variant="pill"
+              showDot
+              className={
+                displayStatus === "Archived"
+                  ? "bg-[#F3F4F6] text-[#6B7280] border-[#E5E7EB]"
+                  : undefined
+              }
+            />
+          );
+        },
       },
       {
         id: "actions",
@@ -329,8 +368,9 @@ export function PropertyPortfolioView() {
         cell: ({ row }) => (
           <Link
             href={`/properties/${row.original.id}`}
-            className="font-medium text-[#5C5346] underline underline-offset-4 hover:text-[#0B1F3B]"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] hover:text-[#102541] whitespace-nowrap"
           >
+            <Eye className="h-3.5 w-3.5 text-[#6B7280]" aria-hidden="true" />
             View
           </Link>
         ),
@@ -343,11 +383,11 @@ export function PropertyPortfolioView() {
     <div className="space-y-6">
       <PageHeader
         title="Properties"
-        subtitle="Manage and view all properties."
+        subtitle="Manage and view all properties across your portfolio."
         icon={<Building2 className="h-5 w-5" aria-hidden="true" />}
         actions={
           <PermissionGate permission="properties:write">
-            <Button variant="gold" onClick={() => setAddOpen(true)}>
+            <Button variant="gold" onClick={() => setAddOpen(true)} className="h-10 px-4 font-semibold">
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add Property
             </Button>
@@ -355,10 +395,10 @@ export function PropertyPortfolioView() {
         }
       />
 
-      {/* Two-column layout faithfully matching Property.png */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr] items-start">
-        {/* Left Filter Card */}
-        <Card className="p-5">
+      {/* Two-column layout: consistent filter sidebar + aligned properties panel */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[290px_minmax(0,1fr)] items-start">
+        {/* Left Filter Panel */}
+        <Card className="border-[#E5E7EB] bg-white p-5 shadow-xs">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -367,7 +407,7 @@ export function PropertyPortfolioView() {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <Label htmlFor="filter-address" className="text-sm font-semibold text-[#0B1F3B]">
+              <Label htmlFor="filter-address" className="text-sm font-semibold text-[#252B35]">
                 Address / Postcode
               </Label>
               <Input
@@ -377,16 +417,17 @@ export function PropertyPortfolioView() {
                 onChange={(e) =>
                   setDraftFilters((f) => ({ ...f, addressQuery: e.target.value }))
                 }
+                className="border-[#E5E7EB] bg-white text-[#252B35]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-sm font-semibold text-[#0B1F3B]">Document Type</Label>
+              <Label className="text-sm font-semibold text-[#252B35]">Document Type</Label>
               <Select
                 value={draftFilters.documentType}
                 onValueChange={(v) => setDraftFilters((f) => ({ ...f, documentType: v }))}
               >
-                <SelectTrigger aria-label="Filter by document type">
+                <SelectTrigger aria-label="Filter by document type" className="border-[#E5E7EB]">
                   <SelectValue placeholder="Any" />
                 </SelectTrigger>
                 <SelectContent>
@@ -402,12 +443,12 @@ export function PropertyPortfolioView() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-sm font-semibold text-[#0B1F3B]">Property Type</Label>
+              <Label className="text-sm font-semibold text-[#252B35]">Property Type</Label>
               <Select
                 value={draftFilters.propertyType}
                 onValueChange={(v) => setDraftFilters((f) => ({ ...f, propertyType: v }))}
               >
-                <SelectTrigger aria-label="Filter by property type">
+                <SelectTrigger aria-label="Filter by property type" className="border-[#E5E7EB]">
                   <SelectValue placeholder="Any" />
                 </SelectTrigger>
                 <SelectContent>
@@ -421,14 +462,14 @@ export function PropertyPortfolioView() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-sm font-semibold text-[#0B1F3B]">Status</Label>
+              <Label className="text-sm font-semibold text-[#252B35]">Status</Label>
               <Select
                 value={draftFilters.occupancyStatus}
                 onValueChange={(v) =>
                   setDraftFilters((f) => ({ ...f, occupancyStatus: v }))
                 }
               >
-                <SelectTrigger aria-label="Filter by status">
+                <SelectTrigger aria-label="Filter by status" className="border-[#E5E7EB]">
                   <SelectValue placeholder="Any (Active, Incomplete, etc.)" />
                 </SelectTrigger>
                 <SelectContent>
@@ -442,7 +483,7 @@ export function PropertyPortfolioView() {
             </div>
 
             <div className="space-y-2.5 pt-1">
-              <label className="flex items-center gap-2.5 text-sm font-medium text-[#2F2F2F] cursor-pointer">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-[#252B35] cursor-pointer">
                 <Checkbox
                   checked={draftFilters.hasRepair}
                   onCheckedChange={(checked) =>
@@ -451,7 +492,7 @@ export function PropertyPortfolioView() {
                 />
                 <span>Has Repair</span>
               </label>
-              <label className="flex items-center gap-2.5 text-sm font-medium text-[#2F2F2F] cursor-pointer">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-[#252B35] cursor-pointer">
                 <Checkbox
                   checked={draftFilters.hasComplaint}
                   onCheckedChange={(checked) =>
@@ -463,7 +504,7 @@ export function PropertyPortfolioView() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="filter-uprn" className="text-sm font-semibold text-[#0B1F3B]">
+              <Label htmlFor="filter-uprn" className="text-sm font-semibold text-[#252B35]">
                 UDPRN / UPRN
               </Label>
               <Input
@@ -471,19 +512,20 @@ export function PropertyPortfolioView() {
                 placeholder="Enter UPRN..."
                 value={draftFilters.uprn}
                 onChange={(e) => setDraftFilters((f) => ({ ...f, uprn: e.target.value }))}
+                className="border-[#E5E7EB] bg-white text-[#252B35]"
               />
             </div>
 
             <div className="space-y-2 pt-2">
-              <Button type="submit" className="w-full h-11">
+              <Button type="submit" variant="gold" className="w-full h-10 font-semibold">
                 Update Results
               </Button>
               {hasActiveFilters && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  className="w-full text-xs text-[#6B7280]"
+                  className="w-full h-9 text-xs font-medium"
                   onClick={() => {
                     setDraftFilters(DEFAULT_FILTERS);
                     setAppliedFilters(DEFAULT_FILTERS);
@@ -498,10 +540,14 @@ export function PropertyPortfolioView() {
         </Card>
 
         {/* Right Portfolio Table Card */}
-        <Card className="p-5">
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            {/* Portfolio Status Tabs matching Property.png */}
-            <div role="tablist" aria-label="Property portfolio status" className="tabs-scroll-row gap-2">
+        <Card className="min-w-0 border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-xs">
+          <div className="mb-4 flex flex-col gap-3 border-b border-[#E5E7EB] pb-4 sm:flex-row sm:items-center sm:justify-between">
+            {/* Portfolio Status Tabs */}
+            <div
+              role="tablist"
+              aria-label="Property portfolio status"
+              className="tabs-scroll-row gap-2"
+            >
               {(
                 [
                   { id: "All", label: `All Properties (${tabCounts.All})` },
@@ -521,8 +567,8 @@ export function PropertyPortfolioView() {
                     className={cn(
                       "shrink-0 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap",
                       selected
-                        ? "bg-[#0B1F3B] text-white shadow-xs"
-                        : "bg-[#F4EFE6] text-[#2F2F2F] hover:bg-[#EAE2D3]"
+                        ? "bg-[#102541] text-white shadow-xs"
+                        : "bg-[#F5F1E9] text-[#252B35] hover:bg-[#EAE2D3]"
                     )}
                   >
                     {tab.label}
@@ -531,9 +577,9 @@ export function PropertyPortfolioView() {
               })}
             </div>
 
-            <div className="w-full sm:w-44 shrink-0">
+            <div className="w-full sm:w-48 shrink-0">
               <Select value={sortBy} onValueChange={setSortBy}>
-                <SelectTrigger aria-label="Sort properties">
+                <SelectTrigger aria-label="Sort properties" className="border-[#E5E7EB] bg-white">
                   <SelectValue placeholder="Sort By" />
                 </SelectTrigger>
                 <SelectContent>
@@ -544,6 +590,19 @@ export function PropertyPortfolioView() {
                 </SelectContent>
               </Select>
             </div>
+          </div>
+
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
+            <span>
+              Showing <strong className="font-semibold text-[#252B35]">{filteredProperties.length}</strong> of{" "}
+              <strong className="font-semibold text-[#252B35]">{properties.length}</strong>{" "}
+              {properties.length === 1 ? "property" : "properties"}
+            </span>
+            {hasActiveFilters && (
+              <span className="rounded-full bg-[#F7EFE1] px-2.5 py-0.5 font-medium text-[#8E6F3E]">
+                Filters active
+              </span>
+            )}
           </div>
 
           <DataTable

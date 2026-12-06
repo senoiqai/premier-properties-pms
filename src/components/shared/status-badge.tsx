@@ -60,21 +60,21 @@ const STATUS_TONE_MAP: Record<string, Tone> = {
 };
 
 const TONE_STYLES: Record<Tone, string> = {
-  success: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
-  danger: "bg-red-50 text-red-700 border-red-200/80",
-  warning: "bg-amber-50 text-amber-800 border-amber-200/80",
-  info: "bg-sky-50 text-sky-800 border-sky-200/80",
-  gold: "bg-[#F4EFE6] text-[#8E6F3E] border-[#B08D57]/35",
-  neutral: "bg-slate-100 text-slate-600 border-slate-200/80",
+  success: "bg-[#ECFDF5] text-[#15803D] border-[#BBF7D0]",
+  danger: "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
+  warning: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+  info: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
+  gold: "bg-[#F7EFE1] text-[#8E6F3E] border-[#B8955C]/35",
+  neutral: "bg-[#F3F4F6] text-[#4B5563] border-[#E5E7EB]",
 };
 
 const DOT_STYLES: Record<Tone, string> = {
-  success: "bg-emerald-500",
-  danger: "bg-red-500",
-  warning: "bg-amber-500",
-  info: "bg-sky-500",
-  gold: "bg-[#B08D57]",
-  neutral: "bg-slate-400",
+  success: "bg-[#16A34A]",
+  danger: "bg-[#DC2626]",
+  warning: "bg-[#D97706]",
+  info: "bg-[#2563EB]",
+  gold: "bg-[#B8955C]",
+  neutral: "bg-[#6B7280]",
 };
 
 interface StatusBadgeProps {
