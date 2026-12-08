@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useAuth } from "@/hooks/use-auth";
 import { adminService } from "@/services/api";
 import type { Branch } from "@/types/entities";
 
@@ -9,30 +10,39 @@ interface BranchContextValue {
   activeBranchId: string;
   activeBranchName: string;
   setActiveBranchId: (branchId: string) => void;
+  refreshBranches: () => Promise<void>;
   isLoading: boolean;
 }
 
 const BranchContext = createContext<BranchContextValue | null>(null);
 
 export function BranchProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [activeBranchId, setActiveBranchId] = useState<string>("all");
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
+  const refreshBranches = useCallback(async () => {
+    if (!isAuthenticated) {
+      setBranches([]);
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const data = await adminService.listBranches();
+      setBranches(data);
+    } catch {
+      setBranches([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isAuthenticated]);
+
   useEffect(() => {
-    let active = true;
-    adminService
-      .listBranches()
-      .then((data) => {
-        if (active) setBranches(data);
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (authLoading) return;
+    void refreshBranches();
+  }, [authLoading, refreshBranches]);
 
   const activeBranchName =
     activeBranchId === "all"
@@ -46,6 +56,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         activeBranchId,
         activeBranchName,
         setActiveBranchId,
+        refreshBranches,
         isLoading,
       }}
     >

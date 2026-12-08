@@ -143,55 +143,92 @@ export function PropertyPortfolioView() {
       type: "Flat",
       bedrooms: 2,
       bathrooms: 1,
-      branchId: "br-east",
+      branchId: activeBranchId !== "all" ? activeBranchId : "",
       area: "East London",
-      landlordId: "ll-01",
+      landlordId: "",
       monthlyRentTarget: 1850,
       note: "",
     },
   });
 
+  useEffect(() => {
+    const currentBranchId = form.getValues("branchId");
+    if (branches.length > 0 && !branches.some((b) => b.id === currentBranchId)) {
+      const preferred =
+        (activeBranchId !== "all" && branches.find((b) => b.id === activeBranchId)) ||
+        branches[0];
+      if (preferred) {
+        form.setValue("branchId", preferred.id, { shouldValidate: true });
+        form.setValue("area", preferred.area || preferred.name);
+      }
+    }
+  }, [branches, activeBranchId, form]);
+
+  useEffect(() => {
+    const currentLandlordId = form.getValues("landlordId");
+    if (landlords.length > 0 && !landlords.some((l) => l.id === currentLandlordId)) {
+      form.setValue("landlordId", landlords[0].id);
+    }
+  }, [landlords, form]);
+
   const handleAddProperty = async (values: AddPropertyValues) => {
-    const branch = branches.find((b) => b.id === values.branchId);
-    const landlord = landlords.find((l) => l.id === values.landlordId);
-    const created = await propertiesService.create({
-      title: `${values.addressLine1}, ${values.city} ${values.postcode}`,
-      addressLine1: values.addressLine1,
-      city: values.city,
-      postcode: values.postcode.toUpperCase(),
-      uprn: values.uprn,
-      type: values.type as PropertyType,
-      bedrooms: values.bedrooms,
-      bathrooms: values.bathrooms,
-      branchId: values.branchId,
-      branchName: branch?.name ?? "East London",
-      area: values.area,
-      note: values.note || "Residential property",
-      portfolioStatus: "Active",
-      occupancyStatus: "Available",
-      unitCount: 1,
-      openMaintenanceCount: 0,
-      activeTenantName: null,
-      landlordId: values.landlordId,
-      landlordName: landlord?.name ?? "Assigned Landlord",
-      hasRepair: false,
-      hasComplaint: false,
-      documentTypes: ["EPC Rating"],
-      monthlyRentTarget: values.monthlyRentTarget,
-      heroImage: "/images/property-exterior.svg",
-      images: [
-        {
-          id: `img-${properties.length + 1}`,
-          url: "/images/property-exterior.svg",
-          caption: "Front Exterior",
-          uploadedAt: new Date().toISOString().slice(0, 10),
-        },
-      ],
-    });
-    setProperties((prev) => [created, ...prev]);
-    setAddOpen(false);
-    form.reset();
-    toast.success(`${created.code} added (Mock preview — not persisted to backend)`);
+    try {
+      const branch = branches.find((b) => b.id === values.branchId);
+      const landlord = landlords.find((l) => l.id === values.landlordId);
+      const created = await propertiesService.create({
+        title: `${values.addressLine1}, ${values.city} ${values.postcode}`,
+        addressLine1: values.addressLine1,
+        city: values.city,
+        postcode: values.postcode.toUpperCase(),
+        uprn: values.uprn,
+        type: values.type as PropertyType,
+        bedrooms: values.bedrooms,
+        bathrooms: values.bathrooms,
+        branchId: values.branchId,
+        branchName: branch?.name ?? "East London",
+        area: values.area,
+        note: values.note || "Residential property",
+        portfolioStatus: "Active",
+        occupancyStatus: "Available",
+        unitCount: 1,
+        openMaintenanceCount: 0,
+        activeTenantName: null,
+        landlordId: values.landlordId || "",
+        landlordName: landlord?.name ?? "Unassigned",
+        hasRepair: false,
+        hasComplaint: false,
+        documentTypes: ["EPC Rating"],
+        monthlyRentTarget: values.monthlyRentTarget,
+        heroImage: "/images/property-exterior.svg",
+        images: [
+          {
+            id: `img-${properties.length + 1}`,
+            url: "/images/property-exterior.svg",
+            caption: "Front Exterior",
+            uploadedAt: new Date().toISOString().slice(0, 10),
+          },
+        ],
+      });
+      setProperties((prev) => [created, ...prev]);
+      setAddOpen(false);
+      form.reset({
+        addressLine1: "",
+        city: "London",
+        postcode: "",
+        uprn: "",
+        type: "Flat",
+        bedrooms: 2,
+        bathrooms: 1,
+        branchId: branches[0]?.id ?? "",
+        area: branches[0]?.area ?? "East London",
+        landlordId: landlords[0]?.id ?? "",
+        monthlyRentTarget: 1850,
+        note: "",
+      });
+      toast.success(`${created.code} added to portfolio`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create property.");
+    }
   };
 
   const tabCounts = useMemo(
@@ -684,12 +721,16 @@ export function PropertyPortfolioView() {
                   className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
                   {...form.register("branchId")}
                 >
+                  {branches.length === 0 && <option value="">Loading branches...</option>}
                   {branches.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.name}
+                      {b.name} ({b.code})
                     </option>
                   ))}
                 </select>
+                {form.formState.errors.branchId && (
+                  <p className="text-xs text-red-600">{form.formState.errors.branchId.message}</p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="prop-area">Area</Label>
@@ -702,9 +743,10 @@ export function PropertyPortfolioView() {
                   className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
                   {...form.register("landlordId")}
                 >
+                  <option value="">Unassigned / Direct</option>
                   {landlords.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.name}
+                      {l.name} ({l.code})
                     </option>
                   ))}
                 </select>

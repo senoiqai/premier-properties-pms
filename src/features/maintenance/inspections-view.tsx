@@ -37,9 +37,9 @@ export function InspectionsView() {
   const [addOpen, setAddOpen] = useState(() => searchParams.get("action") === "new");
 
   const [formState, setFormState] = useState({
-    propertyId: "prop-001",
+    propertyId: "",
     type: "Routine Quarterly" as Inspection["type"],
-    inspectorName: "Daniel Okafor",
+    inspectorName: "Priya Patel",
     scheduledDate: "2026-12-18",
     summary: "",
   });
@@ -56,25 +56,33 @@ export function InspectionsView() {
 
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    const prop = properties.find((p) => p.id === formState.propertyId);
-    const created = await inspectionsService.create({
-      type: formState.type,
-      propertyId: prop?.id ?? "prop-001",
-      propertyTitle: prop?.title ?? "12 High Street, London N1 3AB",
-      unitCode: null,
-      branchId: prop?.branchId ?? "br-east",
-      branchName: prop?.branchName ?? "East London",
-      inspectorName: formState.inspectorName,
-      scheduledDate: formState.scheduledDate,
-      completedDate: null,
-      status: "Scheduled",
-      findingsCount: 0,
-      summary: formState.summary || "Routine inspection scheduled",
-    });
-    setInspections((prev) => [created, ...prev]);
-    setAddOpen(false);
-    setFormState((f) => ({ ...f, summary: "" }));
-    toast.success(`Inspection ${created.reference} scheduled (Mock preview)`);
+    const prop = properties.find((p) => p.id === formState.propertyId) ?? properties[0];
+    if (!prop) {
+      toast.error("Please select a property first.");
+      return;
+    }
+    try {
+      const created = await inspectionsService.create({
+        type: formState.type,
+        propertyId: prop.id,
+        propertyTitle: prop.title,
+        unitCode: null,
+        branchId: prop.branchId,
+        branchName: prop.branchName,
+        inspectorName: formState.inspectorName,
+        scheduledDate: formState.scheduledDate,
+        completedDate: null,
+        status: "Scheduled",
+        findingsCount: 0,
+        summary: formState.summary || "Routine inspection scheduled",
+      });
+      setInspections((prev) => [created, ...prev]);
+      setAddOpen(false);
+      setFormState((f) => ({ ...f, summary: "" }));
+      toast.success(`Inspection ${created.reference} scheduled`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to schedule inspection.");
+    }
   };
 
   const handleComplete = async (item: Inspection) => {

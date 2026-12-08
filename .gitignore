@@ -42,3 +42,5 @@ yarn-error.log*
 next-env.d.ts
 # Local design tools
 /unslop/
+# Local dev document storage fallback
+/.local-storage/
