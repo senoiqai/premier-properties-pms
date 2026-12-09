@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   ChevronLeft,
@@ -15,6 +16,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { RoleGuard } from "@/components/shared/role-guard";
+import { EmptyState } from "@/components/shared/state-views";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   CostComparisonPanel,
   PaymentResponsibilityBadge,
@@ -33,6 +37,7 @@ function formatFileSize(bytes: number): string {
 
 export function AttachInvoiceView({ jobId }: { jobId: string }) {
   const router = useRouter();
+  const { can } = usePermissions();
   const { getJobById, attachInvoice } = useMaintenanceStore();
   const job = getJobById(jobId);
 
@@ -48,7 +53,41 @@ export function AttachInvoiceView({ jobId }: { jobId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
-  if (!job) return null;
+  if (!job) {
+    return (
+      <RoleGuard requiredPermission="maintenance:write">
+        <div className="space-y-5">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm">
+            <Link
+              href="/maintenance"
+              className="inline-flex items-center gap-1 text-[#6B7280] transition-colors hover:text-[#102541]"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              Maintenance &amp; Jobs
+            </Link>
+            <span className="text-[#9CA3AF]">/</span>
+            <span className="font-semibold text-[#1E242E]">Job Not Found</span>
+          </nav>
+
+          <div className="rounded-xl border border-[#E5E0D8] bg-white p-8 shadow-xs">
+            <EmptyState
+              icon={<AlertCircle className="h-6 w-6" aria-hidden="true" />}
+              title="Maintenance job not found"
+              description={`No maintenance job matching "${jobId}" could be found. It may have been removed or the link may be invalid.`}
+              action={
+                <Button
+                  asChild
+                  className="h-10 rounded-lg bg-[#102541] px-5 text-sm font-medium text-white hover:bg-[#19355B]"
+                >
+                  <Link href="/maintenance">Back to Maintenance Jobs</Link>
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      </RoleGuard>
+    );
+  }
 
   const parsedFinalAmount =
     finalAmount.trim() && !Number.isNaN(Number(finalAmount))
@@ -72,6 +111,7 @@ export function AttachInvoiceView({ jobId }: { jobId: string }) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!can("maintenance:write")) return;
     setError(null);
 
     if (!invoiceDate) {
@@ -116,7 +156,8 @@ export function AttachInvoiceView({ jobId }: { jobId: string }) {
     "h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm text-[#252B35] placeholder:text-[#9CA3AF] focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#102541]/15";
 
   return (
-    <div className="space-y-5">
+    <RoleGuard requiredPermission="maintenance:write">
+      <div className="space-y-5">
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm">
         <Link
@@ -399,6 +440,7 @@ export function AttachInvoiceView({ jobId }: { jobId: string }) {
           </div>
         </div>
       </form>
-    </div>
+      </div>
+    </RoleGuard>
   );
 }

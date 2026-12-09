@@ -78,13 +78,12 @@ export function MaintenanceStoreProvider({
 
   const getJobById = useCallback(
     (jobId: string) => {
-      const normalized = jobId.toLowerCase();
-      return (
-        jobs.find(
-          (j) =>
-            j.id.toLowerCase() === normalized ||
-            j.ticketId.toLowerCase() === normalized
-        ) ?? jobs[0]
+      const normalized = jobId.trim().toLowerCase();
+      if (!normalized) return undefined;
+      return jobs.find(
+        (j) =>
+          j.id.toLowerCase() === normalized ||
+          j.ticketId.toLowerCase() === normalized
       );
     },
     [jobs]

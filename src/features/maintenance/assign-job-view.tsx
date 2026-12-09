@@ -3,9 +3,12 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, Users, Wrench } from "lucide-react";
+import { AlertCircle, ChevronLeft, Users, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { RoleGuard } from "@/components/shared/role-guard";
+import { EmptyState } from "@/components/shared/state-views";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   AssigneeProfileCard,
   JobStatusBadge,
@@ -23,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 export function AssignJobView({ jobId }: { jobId: string }) {
   const router = useRouter();
+  const { can } = usePermissions();
   const { getJobById, assignJob } = useMaintenanceStore();
   const job = getJobById(jobId);
 
@@ -53,7 +57,41 @@ export function AssignJobView({ jobId }: { jobId: string }) {
     [options, assigneeId]
   );
 
-  if (!job) return null;
+  if (!job) {
+    return (
+      <RoleGuard requiredPermission="maintenance:write">
+        <div className="space-y-5">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm">
+            <Link
+              href="/maintenance"
+              className="inline-flex items-center gap-1 text-[#6B7280] transition-colors hover:text-[#102541]"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              Maintenance &amp; Jobs
+            </Link>
+            <span className="text-[#9CA3AF]">/</span>
+            <span className="font-semibold text-[#1E242E]">Job Not Found</span>
+          </nav>
+
+          <div className="rounded-xl border border-[#E5E0D8] bg-white p-8 shadow-xs">
+            <EmptyState
+              icon={<AlertCircle className="h-6 w-6" aria-hidden="true" />}
+              title="Maintenance job not found"
+              description={`No maintenance job matching "${jobId}" could be found. It may have been removed or the link may be invalid.`}
+              action={
+                <Button
+                  asChild
+                  className="h-10 rounded-lg bg-[#102541] px-5 text-sm font-medium text-white hover:bg-[#19355B]"
+                >
+                  <Link href="/maintenance">Back to Maintenance Jobs</Link>
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      </RoleGuard>
+    );
+  }
 
   const handleAssignTypeSwitch = (nextType: MaintenanceAssigneeType) => {
     setAssignType(nextType);
@@ -67,6 +105,7 @@ export function AssignJobView({ jobId }: { jobId: string }) {
 
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!can("maintenance:write")) return;
     setError(null);
 
     if (!selectedAssignee) {
@@ -93,7 +132,8 @@ export function AssignJobView({ jobId }: { jobId: string }) {
   };
 
   return (
-    <div className="space-y-5">
+    <RoleGuard requiredPermission="maintenance:write">
+      <div className="space-y-5">
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm">
         <Link
@@ -309,6 +349,7 @@ export function AssignJobView({ jobId }: { jobId: string }) {
           </Button>
         </div>
       </form>
-    </div>
+      </div>
+    </RoleGuard>
   );
 }

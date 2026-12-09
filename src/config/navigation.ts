@@ -115,7 +115,7 @@ export const QUICK_ADD_ITEMS: QuickAddItem[] = [
   {
     label: "Log Maintenance Job",
     description: "Raise a repair ticket and assign a contractor",
-    href: "/maintenance?action=new",
+    href: "/maintenance/new",
     permission: "maintenance:write",
   },
   {

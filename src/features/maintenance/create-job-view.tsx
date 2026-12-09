@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { RoleGuard } from "@/components/shared/role-guard";
+import { usePermissions } from "@/hooks/use-permissions";
 import { AssigneeProfileCard } from "@/features/maintenance/components/maintenance-badges";
 import { useMaintenanceStore } from "@/features/maintenance/context/maintenance-store-context";
 import {
@@ -72,6 +74,7 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export function CreateJobView() {
   const router = useRouter();
+  const { can } = usePermissions();
   const { createJob } = useMaintenanceStore();
   const [stagedFiles, setStagedFiles] = useState<StagedBeforeFile[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -176,6 +179,7 @@ export function CreateJobView() {
   };
 
   const onSubmit = (values: CreateJobFormValues) => {
+    if (!can("maintenance:write")) return;
     const created = createJob({
       propertyId: values.propertyId,
       unitName: values.unitName,
@@ -198,7 +202,8 @@ export function CreateJobView() {
     "h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm text-[#252B35] placeholder:text-[#9CA3AF] focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#102541]/15";
 
   return (
-    <div className="space-y-5">
+    <RoleGuard requiredPermission="maintenance:write">
+      <div className="space-y-5">
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm">
         <Link
@@ -748,6 +753,7 @@ export function CreateJobView() {
           </Button>
         </div>
       </form>
-    </div>
+      </div>
+    </RoleGuard>
   );
 }
