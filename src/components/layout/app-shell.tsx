@@ -1,11 +1,17 @@
+
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { TopNavbar } from "@/components/layout/top-navbar";
 import { IS_MOCK_MODE } from "@/lib/api-client";
+import { useAuth } from "@/hooks/use-auth";
 import { useBranch } from "@/hooks/use-branch";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+
   const {
     activeBranchName,
     activeBranchId,
@@ -13,6 +19,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     hasBranchAssignment,
     setActiveBranchId,
   } = useBranch();
+
+  useEffect(() => {
+    if (!IS_MOCK_MODE && !authLoading && !isAuthenticated) {
+      router.replace("/login");
+    }
+  }, [authLoading, isAuthenticated, router]);
+
+  if (!IS_MOCK_MODE && (authLoading || !isAuthenticated)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F5F1E9] text-[#252B35]">
+        <div className="flex flex-col items-center gap-3 text-sm text-[#6B7280]">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#B8955C] border-t-transparent" />
+          <span>
+            {authLoading
+              ? "Verifying session..."
+              : "Redirecting to sign in..."}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F1E9] text-[#252B35]">
@@ -31,17 +58,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2">
               {IS_MOCK_MODE && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#B8955C]/15 px-2.5 py-0.5 font-medium text-[#8E6F3E]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#B8955C]" aria-hidden="true" />
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[#B8955C]"
+                    aria-hidden="true"
+                  />
                   Mock Data Mode — session changes are not persisted to a backend
                 </span>
               )}
             </div>
+
             {hasBranchAssignment && activeBranchId !== "all" && (
               <div className="flex items-center gap-2">
                 <span>
-                  {canAccessAllBranches ? "Filtered by branch:" : "Assigned branch:"}{" "}
-                  <strong className="text-[#102541]">{activeBranchName}</strong>
+                  {canAccessAllBranches
+                    ? "Filtered by branch:"
+                    : "Assigned branch:"}{" "}
+                  <strong className="text-[#102541]">
+                    {activeBranchName}
+                  </strong>
                 </span>
+
                 {canAccessAllBranches && (
                   <button
                     type="button"

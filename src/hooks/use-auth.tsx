@@ -1,7 +1,7 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
-import { IS_MOCK_MODE } from "@/lib/api-client";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
 import { authService } from "@/services/api";
 import { MOCK_USERS } from "@/services/mock/data";
 import type { AuthUser, UserRole } from "@/types/entities";
@@ -9,6 +9,7 @@ import type { AuthUser, UserRole } from "@/types/entities";
 interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
+  isLoading: boolean;
   isMockAuth: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => void;
@@ -24,6 +25,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(() =>
     IS_MOCK_MODE ? MOCK_USERS[0] : null
   );
+  const [isLoading, setIsLoading] = useState<boolean>(() => !IS_MOCK_MODE);
+
+  useEffect(() => {
+    if (IS_MOCK_MODE) return;
+    let active = true;
+    apiRequest<{ user: AuthUser }>("/auth/session")
+      .then((res) => {
+        if (active && res?.user) {
+          setUser(res.user);
+        }
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await authService.signIn(email, password);
@@ -32,6 +54,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(() => {
     setUser(null);
+    if (!IS_MOCK_MODE) {
+      apiRequest("/auth/sign-out", { method: "POST" }).catch(() => undefined);
+    }
   }, []);
 
   const switchPreviewRole = useCallback((role: UserRole) => {
@@ -46,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isAuthenticated: user !== null,
+        isLoading,
         isMockAuth: IS_MOCK_MODE,
         signIn,
         signOut,

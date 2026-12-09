@@ -62,7 +62,7 @@ export function LeasesView() {
   const [previewDoc, setPreviewDoc] = useState<PreviewDocumentData | null>(null);
 
   const [formState, setFormState] = useState({
-    propertyId: "prop-001",
+    propertyId: "",
     unitCode: "U-001A",
     tenantName: "",
     startDate: "2026-12-15",
@@ -139,26 +139,34 @@ export function LeasesView() {
 
   const handleCreateLease = async (e: React.FormEvent) => {
     e.preventDefault();
-    const prop = properties.find((p) => p.id === formState.propertyId);
-    const created = await leasesService.create({
-      propertyId: prop?.id ?? "prop-001",
-      propertyTitle: prop?.title ?? "12 High Street, London N1 3AB",
-      unitCode: formState.unitCode,
-      tenantId: `ten-${Date.now()}`,
-      tenantName: formState.tenantName,
-      landlordName: prop?.landlordName ?? "Assigned Landlord",
-      branchId: prop?.branchId ?? "br-east",
-      startDate: formState.startDate,
-      endDate: formState.endDate,
-      monthlyRent: Number(formState.monthlyRent),
-      depositAmount: Number(formState.depositAmount),
-      depositScheme: formState.depositScheme,
-      status: "Active",
-    });
-    setLeases((prev) => [created, ...prev]);
-    setAddOpen(false);
-    setFormState((f) => ({ ...f, tenantName: "" }));
-    toast.success(`Lease ${created.leaseNumber} created (Mock preview)`);
+    const prop = properties.find((p) => p.id === formState.propertyId) ?? properties[0];
+    if (!prop) {
+      toast.error("Please select a property first.");
+      return;
+    }
+    try {
+      const created = await leasesService.create({
+        propertyId: prop.id,
+        propertyTitle: prop.title,
+        unitCode: formState.unitCode,
+        tenantId: "",
+        tenantName: formState.tenantName,
+        landlordName: prop.landlordName ?? "Assigned Landlord",
+        branchId: prop.branchId,
+        startDate: formState.startDate,
+        endDate: formState.endDate,
+        monthlyRent: Number(formState.monthlyRent),
+        depositAmount: Number(formState.depositAmount),
+        depositScheme: formState.depositScheme,
+        status: "Active",
+      });
+      setLeases((prev) => [created, ...prev]);
+      setAddOpen(false);
+      setFormState((f) => ({ ...f, tenantName: "" }));
+      toast.success(`Lease ${created.leaseNumber} created`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create lease.");
+    }
   };
 
   const columns = useMemo<DataTableColumn<LeaseRecord>[]>(
