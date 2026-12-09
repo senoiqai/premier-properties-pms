@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { FileSignature, Plus } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Eye, FileSignature, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { ModuleRouteTabs } from "@/components/navigation/module-tabs";
@@ -20,9 +20,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DocumentPreviewDialog,
+  type PreviewDocumentData,
+} from "@/features/properties/shared/document-preview-dialog";
+import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
 import { useBranch } from "@/hooks/use-branch";
-import { leasesService, propertiesService } from "@/services/api";
-import type { LeaseRecord, LeaseStatus, Property } from "@/types/entities";
+import { filesService, leasesService, propertiesService } from "@/services/api";
+import type { DocumentFile, LeaseRecord, LeaseStatus, Property } from "@/types/entities";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 
 const TENANT_MODULE_TABS = [
@@ -30,13 +35,31 @@ const TENANT_MODULE_TABS = [
   { label: "Lease Records", href: "/tenants/leases" },
 ];
 
+function findLeaseDocument(
+  lease: LeaseRecord,
+  files: DocumentFile[]
+): DocumentFile | null {
+  const tenantNeedle = lease.tenantName.trim().toLowerCase();
+  if (!tenantNeedle) return null;
+  return (
+    files.find(
+      (doc) =>
+        doc.category === "Lease Agreement" &&
+        doc.propertyId === lease.propertyId &&
+        doc.entityReference.toLowerCase().includes(tenantNeedle)
+    ) ?? null
+  );
+}
+
 export function LeasesView() {
   const { activeBranchId } = useBranch();
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
+  const [leaseFiles, setLeaseFiles] = useState<DocumentFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<"All" | LeaseStatus>("All");
   const [addOpen, setAddOpen] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocumentData | null>(null);
 
   const [formState, setFormState] = useState({
     propertyId: "prop-001",
@@ -50,14 +73,64 @@ export function LeasesView() {
   });
 
   useEffect(() => {
-    Promise.all([leasesService.list(activeBranchId), propertiesService.list(activeBranchId)])
-      .then(([l, p]) => {
+    Promise.all([
+      leasesService.list(activeBranchId),
+      propertiesService.list(activeBranchId),
+      filesService.list(activeBranchId),
+    ])
+      .then(([l, p, f]) => {
         setLeases(l);
         setProperties(p);
-        if (p[0]) setFormState((f) => ({ ...f, propertyId: p[0].id }));
+        setLeaseFiles(f.filter((doc) => doc.category === "Lease Agreement"));
+        if (p[0]) setFormState((prev) => ({ ...prev, propertyId: p[0].id }));
       })
       .finally(() => setLoading(false));
   }, [activeBranchId]);
+
+  const handleViewLeaseDocument = useCallback((lease: LeaseRecord, doc: DocumentFile) => {
+    setPreviewDoc({
+      name: doc.name,
+      category: doc.category,
+      fileSize: doc.fileSize,
+      subtitle: `Lease ${lease.leaseNumber}`,
+      metadata: [
+        { label: "Lease No.", value: lease.leaseNumber },
+        { label: "Tenant", value: lease.tenantName },
+        { label: "Property", value: `${lease.propertyTitle} (${lease.unitCode})` },
+        {
+          label: "Term",
+          value: `${formatDate(lease.startDate)} – ${formatDate(lease.endDate)}`,
+        },
+        { label: "Monthly Rent", value: formatCurrency(lease.monthlyRent) },
+        {
+          label: "Deposit",
+          value:
+            lease.depositAmount > 0
+              ? `${formatCurrency(lease.depositAmount)} (${lease.depositScheme})`
+              : "Council Guarantee",
+        },
+        { label: "Uploaded By", value: `${doc.uploadedBy} (${formatDate(doc.uploadedAt)})` },
+      ],
+    });
+  }, []);
+
+  const handleDownloadLeaseDocument = useCallback((lease: LeaseRecord, doc: DocumentFile) => {
+    triggerMockPdfDownload(doc.name, `Lease Agreement — ${lease.leaseNumber}`, [
+      `Lease No.: ${lease.leaseNumber}`,
+      `Tenant: ${lease.tenantName}`,
+      `Property: ${lease.propertyTitle} (${lease.unitCode})`,
+      `Landlord: ${lease.landlordName}`,
+      `Term: ${formatDate(lease.startDate)} to ${formatDate(lease.endDate)}`,
+      `Monthly Rent: ${formatCurrency(lease.monthlyRent)}`,
+      `Deposit: ${
+        lease.depositAmount > 0
+          ? `${formatCurrency(lease.depositAmount)} (${lease.depositScheme})`
+          : "Council Guarantee"
+      }`,
+      `Status: ${lease.status}`,
+    ]);
+    toast.success(`Downloaded ${doc.name} (Mock preview)`);
+  }, []);
 
   const filtered = useMemo(
     () => (statusFilter === "All" ? leases : leases.filter((l) => l.status === statusFilter)),
@@ -136,8 +209,51 @@ export function LeasesView() {
         header: "Status",
         cell: ({ row }) => <StatusBadge status={row.original.status} showDot />,
       },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const lease = row.original;
+          const doc = findLeaseDocument(lease, leaseFiles);
+          if (!doc) {
+            return (
+              <span
+                className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-[#F8F9FB] px-2 py-1 text-xs text-[#64748B] whitespace-nowrap"
+                title="No lease agreement document attached to this record"
+              >
+                No document
+              </span>
+            );
+          }
+          return (
+            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => handleViewLeaseDocument(lease, doc)}
+                aria-label={`View lease document ${doc.name}`}
+                title={`View ${doc.name}`}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                View
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadLeaseDocument(lease, doc)}
+                aria-label={`Download lease document ${doc.name}`}
+                title={`Download ${doc.name}`}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                Download
+              </button>
+            </div>
+          );
+        },
+      },
     ],
-    []
+    [leaseFiles, handleViewLeaseDocument, handleDownloadLeaseDocument]
   );
 
   return (
@@ -189,6 +305,11 @@ export function LeasesView() {
           }
         />
       </Card>
+
+      <DocumentPreviewDialog
+        document={previewDoc}
+        onOpenChange={(open) => !open && setPreviewDoc(null)}
+      />
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>

@@ -8,6 +8,7 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -34,6 +35,11 @@ import {
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { EmptyState } from "@/components/shared/state-views";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import {
+  DocumentPreviewDialog,
+  type PreviewDocumentData,
+} from "@/features/properties/shared/document-preview-dialog";
+import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useTenantsStore } from "@/features/tenants/context/tenants-store-context";
 import {
@@ -45,10 +51,11 @@ import {
 } from "@/features/tenants/data/tenants-module-data";
 import { cn } from "@/lib/utils";
 
-type ListingTab = "active" | "council" | "archived" | "leases";
+type ListingTab = "active" | "private" | "council" | "archived" | "leases";
 
 const LISTING_TABS: { id: ListingTab; label: string }[] = [
   { id: "active", label: "Active Tenants" },
+  { id: "private", label: "Private Tenancies" },
   { id: "council", label: "Council Placements" },
   { id: "archived", label: "Past / Archived Tenants" },
   { id: "leases", label: "Leases & Agreements" },
@@ -80,10 +87,14 @@ export function TenantsView() {
 
   const [page, setPage] = useState(1);
   const [archiveTarget, setArchiveTarget] = useState<TenantRecord | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocumentData | null>(null);
 
   const tabCounts = useMemo(
     () => ({
       active: tenants.filter((t) => t.status !== "Archived").length,
+      private: tenants.filter(
+        (t) => t.placement.tenantType === "Private" && t.status !== "Archived"
+      ).length,
       council: tenants.filter(
         (t) => t.placement.tenantType === "Council" && t.status !== "Archived"
       ).length,
@@ -128,6 +139,12 @@ export function TenantsView() {
 
     return tenants.filter((tenant) => {
       if (activeTab === "active" && tenant.status === "Archived") return false;
+      if (
+        activeTab === "private" &&
+        (tenant.placement.tenantType !== "Private" || tenant.status === "Archived")
+      ) {
+        return false;
+      }
       if (
         activeTab === "council" &&
         (tenant.placement.tenantType !== "Council" || tenant.status === "Archived")
@@ -200,6 +217,59 @@ export function TenantsView() {
       `${archiveTarget.profile.fullName} moved to Past / Archived Tenants (Mock preview)`
     );
     setArchiveTarget(null);
+  };
+
+  const getLeaseDocumentName = (tenant: TenantRecord): string | null => {
+    const docName = tenant.placement.agreementDocument?.trim();
+    return docName ? docName : null;
+  };
+
+  const handlePreviewLeaseDocument = (tenant: TenantRecord) => {
+    const docName = getLeaseDocumentName(tenant);
+    if (!docName) return;
+    const matchedDoc = tenant.documents.find(
+      (d) => d.name === docName || d.category === "Tenancy"
+    );
+    setPreviewDoc({
+      name: docName,
+      category: "Lease Agreement",
+      fileSize: matchedDoc?.fileSize ?? "1.8 MB",
+      subtitle: `Lease ${tenant.placement.leaseId}`,
+      metadata: [
+        { label: "Tenant", value: `${tenant.profile.fullName} (${tenant.tenantCode})` },
+        {
+          label: "Property / Unit",
+          value: `${tenant.placement.propertyName} / ${tenant.placement.unitName}`,
+        },
+        { label: "Lease ID", value: tenant.placement.leaseId },
+        {
+          label: "Term",
+          value: `${tenant.placement.moveInDate} – ${tenant.placement.leaseEndDate}`,
+        },
+        { label: "Monthly Rent", value: formatGbpAmount(tenant.placement.monthlyRent) },
+        { label: "E-Signature Status", value: tenant.placement.eSignatureStatus },
+      ],
+    });
+  };
+
+  const handleDownloadLeaseDocument = (tenant: TenantRecord) => {
+    const docName = getLeaseDocumentName(tenant);
+    if (!docName) return;
+    triggerMockPdfDownload(
+      docName,
+      `Lease Agreement — ${tenant.profile.fullName}`,
+      [
+        `Tenant ID: ${tenant.tenantCode}`,
+        `Lease ID: ${tenant.placement.leaseId}`,
+        `Property: ${tenant.placement.propertyName} / ${tenant.placement.unitName}`,
+        `Tenancy Type: ${tenant.placement.tenantType}`,
+        `Term: ${tenant.placement.moveInDate} to ${tenant.placement.leaseEndDate}`,
+        `Monthly Rent: ${formatGbpAmount(tenant.placement.monthlyRent)} (${tenant.placement.rentFrequency})`,
+        `Deposit: ${formatGbpAmount(tenant.placement.depositAmount)} (${tenant.placement.depositSchemeRef})`,
+        `E-Signature Status: ${tenant.placement.eSignatureStatus}`,
+      ]
+    );
+    toast.success(`Downloaded ${docName} (Mock preview)`);
   };
 
   return (
@@ -510,12 +580,51 @@ export function TenantsView() {
                         <TenantStatusBadge status={tenant.status} />
                       </td>
                       <td className="px-4 py-3.5 text-right align-middle whitespace-nowrap">
-                        <TenantRowActions
-                          tenant={tenant}
-                          canWrite={canWriteTenants}
-                          onNavigate={(href) => router.push(href)}
-                          onArchive={() => setArchiveTarget(tenant)}
-                        />
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {getLeaseDocumentName(tenant) ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewLeaseDocument(tenant)}
+                                aria-label={`View lease document for ${tenant.profile.fullName}`}
+                                title={`View ${getLeaseDocumentName(tenant)}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadLeaseDocument(tenant)}
+                                aria-label={`Download lease document for ${tenant.profile.fullName}`}
+                                title={`Download ${getLeaseDocumentName(tenant)}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] cursor-pointer"
+                              >
+                                <Download
+                                  className="h-3.5 w-3.5 text-[#64748B]"
+                                  aria-hidden="true"
+                                />
+                                Download
+                              </button>
+                            </>
+                          ) : (
+                            <span
+                              className="rounded-md border border-[#E5E7EB] bg-[#F8F9FB] px-2 py-1 text-xs text-[#64748B]"
+                              title="No lease agreement document attached to this record"
+                            >
+                              No document
+                            </span>
+                          )}
+                          <TenantRowActions
+                            tenant={tenant}
+                            canWrite={canWriteTenants}
+                            hasLeaseDocument={Boolean(getLeaseDocumentName(tenant))}
+                            onPreviewLease={() => handlePreviewLeaseDocument(tenant)}
+                            onDownloadLease={() => handleDownloadLeaseDocument(tenant)}
+                            onNavigate={(href) => router.push(href)}
+                            onArchive={() => setArchiveTarget(tenant)}
+                          />
+                        </div>
                       </td>
                     </tr>
                   );
@@ -611,6 +720,9 @@ export function TenantsView() {
                         <TenantRowActions
                           tenant={tenant}
                           canWrite={canWriteTenants}
+                          hasLeaseDocument={Boolean(getLeaseDocumentName(tenant))}
+                          onPreviewLease={() => handlePreviewLeaseDocument(tenant)}
+                          onDownloadLease={() => handleDownloadLeaseDocument(tenant)}
                           onNavigate={(href) => router.push(href)}
                           onArchive={() => setArchiveTarget(tenant)}
                         />
@@ -695,6 +807,12 @@ export function TenantsView() {
         </div>
       )}
 
+      {/* Reusable Lease Document Preview Dialog */}
+      <DocumentPreviewDialog
+        document={previewDoc}
+        onOpenChange={(open) => !open && setPreviewDoc(null)}
+      />
+
       {/* Archive Confirmation Dialog */}
       <ConfirmDialog
         open={archiveTarget !== null}
@@ -776,11 +894,17 @@ function TenantStatusBadge({ status }: { status: TenantRecordStatus }) {
 function TenantRowActions({
   tenant,
   canWrite,
+  hasLeaseDocument,
+  onPreviewLease,
+  onDownloadLease,
   onNavigate,
   onArchive,
 }: {
   tenant: TenantRecord;
   canWrite: boolean;
+  hasLeaseDocument: boolean;
+  onPreviewLease: () => void;
+  onDownloadLease: () => void;
   onNavigate: (href: string) => void;
   onArchive: () => void;
 }) {
@@ -811,6 +935,18 @@ function TenantRowActions({
           <FileText className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
           View Tenancy
         </DropdownMenuItem>
+        {hasLeaseDocument && (
+          <>
+            <DropdownMenuItem onSelect={onPreviewLease}>
+              <Eye className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              View Lease Document
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onDownloadLease}>
+              <Download className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              Download Lease Document
+            </DropdownMenuItem>
+          </>
+        )}
         {canWrite && tenant.status !== "Archived" && (
           <DropdownMenuItem onSelect={() => onNavigate(`/tenants/${tenant.id}/lease`)}>
             <SlidersHorizontal className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
