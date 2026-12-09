@@ -257,6 +257,18 @@ export interface MaintenanceJob {
 
 export type InspectionStatus = "Scheduled" | "Completed" | "Action Required" | "Overdue";
 
+export interface InspectionReportedIssue {
+  id: string;
+  description: string;
+}
+
+export interface InspectionPhotoPreview {
+  id: string;
+  name: string;
+  previewUrl: string;
+  fileSize?: string;
+}
+
 export interface Inspection {
   id: string;
   reference: string;
@@ -272,6 +284,8 @@ export interface Inspection {
   status: InspectionStatus;
   findingsCount: number;
   summary: string;
+  reportedIssues?: InspectionReportedIssue[];
+  photos?: InspectionPhotoPreview[];
 }
 
 export type KeyStatus = "In Office" | "Signed Out" | "Overdue" | "Lost";
@@ -438,3 +452,5 @@ export interface PaginatedResponse<T> {
   page: number;
   pageSize: number;
 }
+
+export * from "./property-architecture";

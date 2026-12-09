@@ -30,6 +30,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
+import { useBranch } from "@/hooks/use-branch";
+import { usePermissions } from "@/hooks/use-permissions";
+import { resolveCrossModulePropertyLink } from "@/features/properties/shared/resolve-property-link";
 import { useAdminStore } from "@/features/administration/context/admin-store-context";
 import {
   getEmployeeFullName,
@@ -68,9 +71,24 @@ export function AuditLogPanel({
   initialBranchId = "all",
 }: AuditLogPanelProps) {
   const { user } = useAuth();
+  const { canAccessBranch } = useBranch();
+  const { can } = usePermissions();
   const { auditLogs, employees, branches } = useAdminStore();
 
   const isDirector = user?.role === "director";
+
+  const getSafeAuditRecordHref = (entry: AuditLogEntry): string | undefined => {
+    if (!entry.recordHref) return undefined;
+    if (!entry.recordHref.startsWith("/properties/")) return entry.recordHref;
+    if (!can("properties:view")) return undefined;
+    const resolution = resolveCrossModulePropertyLink({
+      propertyName: entry.record.replace(/^Property:\s*/i, ""),
+    });
+    if (!resolution.resolved || !canAccessBranch(resolution.canonicalBranchId)) {
+      return undefined;
+    }
+    return resolution.href;
+  };
 
   // Draft filter inputs
   const [draftUser, setDraftUser] = useState<string>(initialActorName);
@@ -408,23 +426,37 @@ export function AuditLogPanel({
                     <td
                       className="px-4 py-3.5 text-sm font-medium text-[#102541]"
                       onClick={(e) => {
-                        if (entry.recordHref) e.stopPropagation();
+                        if (getSafeAuditRecordHref(entry)) e.stopPropagation();
                       }}
                     >
-                      {entry.recordHref ? (
-                        <Link
-                          href={entry.recordHref}
-                          className="inline-flex items-center gap-1.5 text-[#102541] hover:text-[#B8955C] hover:underline"
-                        >
-                          <span>{entry.record}</span>
-                          <ExternalLink
-                            className="h-3 w-3 shrink-0 text-[#64748B]"
-                            aria-hidden="true"
-                          />
-                        </Link>
-                      ) : (
-                        entry.record
-                      )}
+                      {(() => {
+                        const safeHref = getSafeAuditRecordHref(entry);
+                        if (safeHref) {
+                          return (
+                            <Link
+                              href={safeHref}
+                              className="inline-flex items-center gap-1.5 text-[#102541] hover:text-[#B8955C] hover:underline"
+                            >
+                              <span>{entry.record}</span>
+                              <ExternalLink
+                                className="h-3 w-3 shrink-0 text-[#64748B]"
+                                aria-hidden="true"
+                              />
+                            </Link>
+                          );
+                        }
+                        if (entry.recordHref?.startsWith("/properties/")) {
+                          return (
+                            <span className="inline-flex flex-wrap items-center gap-1.5 text-[#252B35]">
+                              <span>{entry.record}</span>
+                              <span className="inline-flex items-center rounded border border-[#E5E7EB] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                                Not linked
+                              </span>
+                            </span>
+                          );
+                        }
+                        return entry.record;
+                      })()}
                     </td>
                     <td className="px-4 py-3.5 text-sm text-[#252B35] whitespace-nowrap">
                       {entry.dateTimeLabel}
@@ -583,17 +615,21 @@ export function AuditLogPanel({
 
               <DialogFooter className="flex-wrap gap-2 sm:justify-between">
                 <div>
-                  {selectedEntry.recordHref && (
-                    <Button asChild variant="outline" size="sm">
-                      <Link
-                        href={selectedEntry.recordHref}
-                        onClick={() => setSelectedEntry(null)}
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        Open Related Record
-                      </Link>
-                    </Button>
-                  )}
+                  {(() => {
+                    const safeHref = getSafeAuditRecordHref(selectedEntry);
+                    if (!safeHref) return null;
+                    return (
+                      <Button asChild variant="outline" size="sm">
+                        <Link
+                          href={safeHref}
+                          onClick={() => setSelectedEntry(null)}
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          Open Related Record
+                        </Link>
+                      </Button>
+                    );
+                  })()}
                 </div>
                 <Button variant="outline" onClick={() => setSelectedEntry(null)}>
                   Close

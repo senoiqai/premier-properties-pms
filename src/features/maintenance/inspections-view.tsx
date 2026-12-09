@@ -19,6 +19,7 @@ import {
 } from "@/components/forms/multi-photo-upload";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { RoleGuard } from "@/components/shared/role-guard";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/dialog";
 import { MAINTENANCE_TABS } from "@/features/maintenance/maintenance-jobs-view";
 import { useBranch } from "@/hooks/use-branch";
+import { usePermissions } from "@/hooks/use-permissions";
 import { inspectionsService, propertiesService, unitsService } from "@/services/api";
 import type {
   Inspection,
@@ -43,6 +45,7 @@ import type {
   Unit,
 } from "@/types/entities";
 import { cn, formatDate } from "@/lib/utils";
+import { getBranchDisplayName } from "@/lib/branch-display";
 
 type InspectionFilterTab = "all" | "staff" | "questionnaire";
 
@@ -88,15 +91,29 @@ function createInitialLogForm(): LogInspectionFormState {
 }
 
 export function InspectionsView() {
+  return (
+    <RoleGuard requiredPermission="inspections:view">
+      <InspectionsViewContent />
+    </RoleGuard>
+  );
+}
+
+function InspectionsViewContent() {
   const searchParams = useSearchParams();
-  const { activeBranchId } = useBranch();
+  const { activeBranchId, hasBranchAssignment, canAccessBranch } = useBranch();
+  const { can } = usePermissions();
+  const canWriteInspections = can("inspections:write");
+  const reviewParam = searchParams.get("review");
+  const [dismissedReviewParam, setDismissedReviewParam] = useState<string | null>(null);
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState<InspectionFilterTab>("all");
-  const [reviewItem, setReviewItem] = useState<Inspection | null>(null);
-  const [addOpen, setAddOpen] = useState(() => searchParams.get("action") === "new");
+  const [manualReviewItem, setManualReviewItem] = useState<Inspection | null>(null);
+  const [addOpen, setAddOpen] = useState(
+    () => searchParams.get("action") === "new" && canWriteInspections
+  );
 
   // Manual Log Inspection dialog state
   const [logOpen, setLogOpen] = useState(false);
@@ -117,26 +134,86 @@ export function InspectionsView() {
   });
 
   useEffect(() => {
+    let active = true;
+    if (!hasBranchAssignment || !activeBranchId) {
+      return () => {
+        active = false;
+      };
+    }
     Promise.all([
       inspectionsService.list(activeBranchId),
       propertiesService.list(activeBranchId),
       unitsService.list(activeBranchId),
     ])
       .then(([ins, props, unitList]) => {
-        setInspections(ins);
-        setProperties(props);
-        setUnits(unitList);
-        if (props[0]) setFormState((f) => ({ ...f, propertyId: props[0].id }));
+        if (!active) return;
+        const scopedIns = ins.filter((item) => canAccessBranch(item.branchId));
+        const scopedProps = props.filter((p) => canAccessBranch(p.branchId));
+        const scopedUnits = unitList.filter((u) => canAccessBranch(u.branchId));
+        setInspections(scopedIns);
+        setProperties(scopedProps);
+        setUnits(scopedUnits);
+        if (scopedProps[0]) setFormState((f) => ({ ...f, propertyId: scopedProps[0].id }));
       })
-      .finally(() => setLoading(false));
-  }, [activeBranchId]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeBranchId, hasBranchAssignment, canAccessBranch]);
+
+  const scopedInspections = useMemo(
+    () =>
+      hasBranchAssignment && activeBranchId
+        ? inspections.filter((item) => canAccessBranch(item.branchId))
+        : [],
+    [inspections, hasBranchAssignment, activeBranchId, canAccessBranch]
+  );
+
+  const scopedProperties = useMemo(
+    () =>
+      hasBranchAssignment && activeBranchId
+        ? properties.filter((p) => canAccessBranch(p.branchId))
+        : [],
+    [properties, hasBranchAssignment, activeBranchId, canAccessBranch]
+  );
+
+  const scopedUnits = useMemo(
+    () =>
+      hasBranchAssignment && activeBranchId
+        ? units.filter((u) => canAccessBranch(u.branchId))
+        : [],
+    [units, hasBranchAssignment, activeBranchId, canAccessBranch]
+  );
+
+  const isTableLoading = hasBranchAssignment && activeBranchId ? loading : false;
+
+  // Derive auto-opened Review Dialog for `?review=<inspectionId>` strictly within branch-scoped records
+  const reviewItem = useMemo(() => {
+    if (manualReviewItem) return manualReviewItem;
+    if (!reviewParam || dismissedReviewParam === reviewParam) return null;
+    const normalized = reviewParam.trim().toLowerCase();
+    return (
+      scopedInspections.find(
+        (item) =>
+          item.id.toLowerCase() === normalized ||
+          item.reference.toLowerCase() === normalized
+      ) ?? null
+    );
+  }, [manualReviewItem, reviewParam, dismissedReviewParam, scopedInspections]);
+
+  const handleCloseReview = () => {
+    setManualReviewItem(null);
+    if (reviewParam) setDismissedReviewParam(reviewParam);
+  };
 
   const unitsForSelectedLogProperty = useMemo(
     () =>
       logForm.propertyId
-        ? units.filter((u) => u.propertyId === logForm.propertyId)
+        ? scopedUnits.filter((u) => u.propertyId === logForm.propertyId)
         : [],
-    [units, logForm.propertyId]
+    [scopedUnits, logForm.propertyId]
   );
 
   const resetLogDialogState = useCallback((revokePreviewUrls: boolean) => {
@@ -190,9 +267,10 @@ export function InspectionsView() {
 
   const handleLogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canWriteInspections) return;
     setLogFormError(null);
 
-    const selectedProperty = properties.find((p) => p.id === logForm.propertyId);
+    const selectedProperty = scopedProperties.find((p) => p.id === logForm.propertyId);
     if (!selectedProperty) {
       setLogFormError("Please select a valid property.");
       return;
@@ -280,14 +358,19 @@ export function InspectionsView() {
 
   const handleSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    const prop = properties.find((p) => p.id === formState.propertyId);
+    if (!canWriteInspections) return;
+    const prop = scopedProperties.find((p) => p.id === formState.propertyId);
+    if (!prop) {
+      toast.error("Please select an accessible property.");
+      return;
+    }
     const created = await inspectionsService.create({
       type: formState.type,
-      propertyId: prop?.id ?? "prop-001",
-      propertyTitle: prop?.title ?? "12 High Street, London N1 3AB",
+      propertyId: prop.id,
+      propertyTitle: prop.title,
       unitCode: null,
-      branchId: prop?.branchId ?? "br-east",
-      branchName: prop?.branchName ?? "East London",
+      branchId: prop.branchId,
+      branchName: prop.branchName,
       inspectorName: formState.inspectorName,
       scheduledDate: formState.scheduledDate,
       completedDate: null,
@@ -302,31 +385,32 @@ export function InspectionsView() {
   };
 
   const handleComplete = useCallback(async (item: Inspection) => {
+    if (!canWriteInspections) return;
     const updated = await inspectionsService.updateStatus(item.id, "Completed");
     setInspections((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-    setReviewItem((prev) => (prev?.id === updated.id ? updated : prev));
+    setManualReviewItem((prev) => (prev?.id === updated.id ? updated : prev));
     toast.success(`${item.reference} marked as completed (Mock preview)`);
-  }, []);
+  }, [canWriteInspections]);
 
   const tabCounts = useMemo(() => {
-    const staff = inspections.filter(isStaffInspection).length;
+    const staff = scopedInspections.filter(isStaffInspection).length;
     return {
-      all: inspections.length,
+      all: scopedInspections.length,
       staff,
       questionnaire: 0,
     };
-  }, [inspections]);
+  }, [scopedInspections]);
 
   const filteredInspections = useMemo(() => {
     if (activeFilter === "staff") {
-      return inspections.filter(isStaffInspection);
+      return scopedInspections.filter(isStaffInspection);
     }
     if (activeFilter === "questionnaire") {
       // No tenant questionnaire submissions exist in the current dataset yet.
       return [];
     }
-    return inspections;
-  }, [inspections, activeFilter]);
+    return scopedInspections;
+  }, [scopedInspections, activeFilter]);
 
   const columns = useMemo<DataTableColumn<Inspection>[]>(
     () => [
@@ -341,7 +425,8 @@ export function InspectionsView() {
       },
       {
         id: "propertyTitle",
-        accessorFn: (row) => `${row.propertyTitle} ${row.unitCode ?? ""} ${row.branchName}`,
+        accessorFn: (row) =>
+          `${row.propertyTitle} ${row.unitCode ?? ""} ${getBranchDisplayName(row.branchId, row.branchName)}`,
         header: "Property",
         cell: ({ row }) => {
           const item = row.original;
@@ -354,7 +439,7 @@ export function InspectionsView() {
                     {item.unitCode}
                   </span>
                 )}
-                <span>{item.branchName}</span>
+                <span>{getBranchDisplayName(item.branchId, item.branchName)}</span>
               </div>
             </div>
           );
@@ -431,7 +516,7 @@ export function InspectionsView() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setReviewItem(item)}
+                onClick={() => setManualReviewItem(item)}
                 aria-label={`Review inspection ${item.reference}`}
               >
                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -489,7 +574,7 @@ export function InspectionsView() {
           caption="Property inspections schedule"
           showSearch
           searchPlaceholder="Search inspection reference, property, unit, or inspector..."
-          isLoading={loading}
+          isLoading={isTableLoading}
           emptyTitle={
             activeFilter === "questionnaire"
               ? "No tenant questionnaire submissions yet"
@@ -562,7 +647,7 @@ export function InspectionsView() {
       </Card>
 
       {/* Read-Only Inspection Review Dialog */}
-      <Dialog open={reviewItem !== null} onOpenChange={(open) => !open && setReviewItem(null)}>
+      <Dialog open={reviewItem !== null} onOpenChange={(open) => !open && handleCloseReview()}>
         <DialogContent className="max-h-[88vh] max-w-xl overflow-y-auto">
           {reviewItem && (
             <>
@@ -601,7 +686,9 @@ export function InspectionsView() {
                   </div>
                   <div className="flex items-center justify-between gap-4 py-2.5">
                     <dt className="text-[#6E6A63]">Branch</dt>
-                    <dd className="text-right text-[#111111]">{reviewItem.branchName}</dd>
+                    <dd className="text-right text-[#111111]">
+                      {getBranchDisplayName(reviewItem.branchId, reviewItem.branchName)}
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4 py-2.5">
                     <dt className="text-[#6E6A63]">Inspection Type</dt>
@@ -709,7 +796,7 @@ export function InspectionsView() {
               </div>
 
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setReviewItem(null)}>
+                <Button type="button" variant="outline" onClick={handleCloseReview}>
                   Close
                 </Button>
               </DialogFooter>
@@ -755,7 +842,7 @@ export function InspectionsView() {
                   <option value="">Select a property...</option>
                   {properties.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.code} — {p.title} ({p.branchName})
+                      {p.code} — {p.title} ({getBranchDisplayName(p.branchId, p.branchName)})
                     </option>
                   ))}
                 </select>
@@ -957,7 +1044,7 @@ export function InspectionsView() {
                 value={formState.propertyId}
                 onChange={(e) => setFormState((f) => ({ ...f, propertyId: e.target.value }))}
               >
-                {properties.map((p) => (
+                {scopedProperties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} — {p.title}
                   </option>

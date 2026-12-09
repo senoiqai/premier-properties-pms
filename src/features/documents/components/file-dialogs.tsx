@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   CheckCircle2,
   CloudUpload,
   Download,
@@ -16,6 +17,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  MultiDocumentUpload,
+  type StagedDocumentItem,
+} from "@/components/forms/multi-document-upload";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -24,6 +29,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
+import { resolveCrossModulePropertyLink } from "@/features/properties/shared/resolve-property-link";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   ACCESS_PERMISSION_OPTIONS,
   FILES_BRANCHES,
@@ -79,56 +86,67 @@ function validatePickedFile(file: File | null): string | null {
 const selectClass =
   "flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm text-[#252B35] focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#102541]/15";
 
+interface StagedRepoUploadItem extends StagedDocumentItem {
+  documentName: string;
+  managedFileType: ManagedFileType;
+}
+
 /* -------------------------------------------------------------------------- */
-/* 1. Upload File Dialog                                                       */
+/* 1. Upload File Dialog (Supports Single & Multi-File Batch Uploads)          */
 /* -------------------------------------------------------------------------- */
 export function FileUploadDialog({
   open,
   onOpenChange,
   onUpload,
+  allowedBranches,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpload: (payload: UploadFilePayload) => void;
+  allowedBranches?: FilesBranch[];
 }) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [documentName, setDocumentName] = useState("");
-  const [fileType, setFileType] = useState<ManagedFileType>("Contract");
+  const selectableBranches: readonly FilesBranch[] =
+    allowedBranches && allowedBranches.length > 0 ? allowedBranches : FILES_BRANCHES;
+
+  const selectableProperties = useMemo(
+    () =>
+      FILES_PROPERTY_CATALOG.filter((p) =>
+        selectableBranches.includes(p.branch)
+      ),
+    [selectableBranches]
+  );
+
+  const [stagedFiles, setStagedFiles] = useState<StagedRepoUploadItem[]>([]);
+  const [defaultFileType, setDefaultFileType] = useState<ManagedFileType>("Certificate");
   const [linkedType, setLinkedType] = useState<LinkedRecordType>("Property");
-  const [propertyId, setPropertyId] = useState(FILES_PROPERTY_CATALOG[0].propertyId);
+  const [propertyId, setPropertyId] = useState(
+    selectableProperties[0]?.propertyId ?? FILES_PROPERTY_CATALOG[0].propertyId
+  );
   const [unitName, setUnitName] = useState("");
   const [tenantId, setTenantId] = useState(FILES_TENANT_OPTIONS[0].id);
   const [landlordId, setLandlordId] = useState(FILES_LANDLORD_OPTIONS[0].id);
   const [maintenanceJobId, setMaintenanceJobId] = useState(
     FILES_MAINTENANCE_OPTIONS[0].id
   );
-  const [branch, setBranch] = useState<FilesBranch>("Premier Properties Stratford");
+  const [branch, setBranch] = useState<FilesBranch>(selectableBranches[0]);
   const [accessRoles, setAccessRoles] = useState<string[]>(["Authorised Users"]);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
+  const [uploadResults, setUploadResults] = useState<
+    Array<{ fileName: string; ok: boolean; message: string }>
+  >([]);
+
+  const effectiveBranch: FilesBranch = selectableBranches.includes(branch)
+    ? branch
+    : selectableBranches[0];
 
   const selectedProperty = useMemo(
     () =>
-      FILES_PROPERTY_CATALOG.find((p) => p.propertyId === propertyId) ??
+      selectableProperties.find((p) => p.propertyId === propertyId) ??
+      selectableProperties[0] ??
       FILES_PROPERTY_CATALOG[0],
-    [propertyId]
+    [selectableProperties, propertyId]
   );
-
-  const handleFileChange = (file: File | null) => {
-    setError(null);
-    const err = validatePickedFile(file);
-    if (err) {
-      setError(err);
-      return;
-    }
-    if (file) {
-      setSelectedFile(file);
-      if (!documentName.trim()) {
-        setDocumentName(file.name);
-      }
-    }
-  };
 
   const toggleRole = (role: string) => {
     setAccessRoles((prev) =>
@@ -137,27 +155,22 @@ export function FileUploadDialog({
   };
 
   const resetForm = () => {
-    setSelectedFile(null);
-    setDocumentName("");
-    setFileType("Contract");
+    setStagedFiles([]);
+    setDefaultFileType("Certificate");
     setLinkedType("Property");
     setUnitName("");
     setNotes("");
     setAccessRoles(["Authorised Users"]);
     setError(null);
-    setProgress(null);
+    setUploadResults([]);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!selectedFile) {
-      setError("Please select a file to upload.");
-      return;
-    }
-    if (!documentName.trim()) {
-      setError("Document name is required.");
+    if (stagedFiles.length === 0) {
+      setError("Please select one or more files to upload.");
       return;
     }
     if (accessRoles.length === 0) {
@@ -172,10 +185,16 @@ export function FileUploadDialog({
 
     if (linkedType === "Property") {
       linkedLabel = `Property: ${selectedProperty.propertyName}`;
-      linkedHref = `/properties/${selectedProperty.propertyId}`;
+      const resolved = resolveCrossModulePropertyLink({
+        propertyName: selectedProperty.propertyName,
+      });
+      linkedHref = resolved.resolved ? resolved.href : undefined;
     } else if (linkedType === "Unit") {
       linkedLabel = `Unit: ${selectedProperty.propertyName} / ${unitName || selectedProperty.units[0]}`;
-      linkedHref = `/properties/${selectedProperty.propertyId}`;
+      const resolved = resolveCrossModulePropertyLink({
+        propertyName: selectedProperty.propertyName,
+      });
+      linkedHref = resolved.resolved ? resolved.href : undefined;
     } else if (linkedType === "Tenant") {
       const t =
         FILES_TENANT_OPTIONS.find((item) => item.id === tenantId) ??
@@ -198,18 +217,44 @@ export function FileUploadDialog({
       linkedHref = "/finance/contractors";
     }
 
-    const ext = detectExt(selectedFile.name);
-    const isImage = ext === "JPG" || ext === "PNG";
-    const previewUrl = isImage ? URL.createObjectURL(selectedFile) : undefined;
+    const results: Array<{ fileName: string; ok: boolean; message: string }> = [];
+    const failedIds = new Set<string>();
+    const seenNames = new Set<string>();
+    let uploadedCount = 0;
 
-    setProgress(40);
-    window.setTimeout(() => setProgress(85), 140);
-    window.setTimeout(() => {
+    for (const item of stagedFiles) {
+      const cleanName = item.documentName.trim();
+      if (!cleanName) {
+        results.push({
+          fileName: item.fileName,
+          ok: false,
+          message: "Document name is required.",
+        });
+        failedIds.add(item.id);
+        continue;
+      }
+
+      const dedupeKey = `${cleanName.toLowerCase()}::${item.managedFileType.toLowerCase()}`;
+      if (seenNames.has(dedupeKey)) {
+        results.push({
+          fileName: cleanName,
+          ok: false,
+          message: "Skipped — duplicate name and type within this upload batch.",
+        });
+        failedIds.add(item.id);
+        continue;
+      }
+      seenNames.add(dedupeKey);
+
+      const ext = detectExt(item.file.name);
+      const isImage = ext === "JPG" || ext === "PNG";
+      const previewUrl = isImage ? URL.createObjectURL(item.file) : undefined;
+
       onUpload({
-        fileName: documentName.trim(),
+        fileName: cleanName,
         extension: ext,
-        fileSize: formatBytes(selectedFile.size),
-        fileType,
+        fileSize: item.fileSize,
+        fileType: item.managedFileType,
         linkedType,
         linkedLabel,
         linkedHref,
@@ -225,15 +270,30 @@ export function FileUploadDialog({
         tenantName,
         landlordName,
         maintenanceJobId: linkedType === "Maintenance Job" ? maintenanceJobId : undefined,
-        branch,
+        branch: effectiveBranch,
         accessRoles,
         notes,
         previewUrl,
       });
-      setProgress(100);
-      resetForm();
-      onOpenChange(false);
-    }, 300);
+
+      uploadedCount += 1;
+      results.push({
+        fileName: cleanName,
+        ok: true,
+        message: `Added as ${item.managedFileType} (${effectiveBranch}) — temporary browser session preview.`,
+      });
+    }
+
+    setUploadResults(results);
+    setStagedFiles((prev) => prev.filter((item) => failedIds.has(item.id)));
+
+    if (uploadedCount > 0 && failedIds.size === 0) {
+      toast.success(
+        `${uploadedCount} ${uploadedCount === 1 ? "file" : "files"} added to Files & Templates (Temporary browser session preview)`
+      );
+    } else if (uploadedCount > 0) {
+      toast.warning(`${uploadedCount} added, ${failedIds.size} require attention.`);
+    }
   };
 
   return (
@@ -246,59 +306,21 @@ export function FileUploadDialog({
     >
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Upload File</DialogTitle>
+          <DialogTitle>Upload Files &amp; Certificates</DialogTitle>
           <DialogDescription>
-            Upload a document to the central repository and link it to a property,
-            tenant, landlord, or maintenance job.
+            Select multiple documents or certificates together, or add them individually. Stored
+            in temporary browser session preview only (not permanently uploaded to server storage).
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Dropzone */}
-          <label
-            htmlFor="repo-upload-file"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              handleFileChange(e.dataTransfer.files?.[0] ?? null);
-            }}
-            className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#C9C1B4] bg-[#FAF8F4] px-4 py-6 text-center transition-colors hover:bg-[#F5F1E9] cursor-pointer"
-          >
-            <input
-              id="repo-upload-file"
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx"
-              onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
-              className="sr-only"
-            />
-            <CloudUpload className="h-7 w-7 text-[#102541]" aria-hidden="true" />
-            <p className="mt-2 text-sm font-semibold text-[#252B35]">
-              {selectedFile
-                ? `${selectedFile.name} (${formatBytes(selectedFile.size)})`
-                : "Drag & Drop a file here or click to browse"}
-            </p>
-            <p className="mt-0.5 text-xs text-[#667085]">
-              PDF, JPG, PNG, DOCX, XLSX (Max 20 MB)
-            </p>
-          </label>
-
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="uf-doc-name">Document Name *</Label>
-              <Input
-                id="uf-doc-name"
-                value={documentName}
-                onChange={(e) => setDocumentName(e.target.value)}
-                placeholder="e.g. 18 Oak Street – Lease Agreement.pdf"
-              />
-            </div>
-
             <div className="space-y-1">
-              <Label htmlFor="uf-file-type">File Type *</Label>
+              <Label htmlFor="uf-file-type">Default Category for Added Files</Label>
               <select
                 id="uf-file-type"
-                value={fileType}
-                onChange={(e) => setFileType(e.target.value as ManagedFileType)}
+                value={defaultFileType}
+                onChange={(e) => setDefaultFileType(e.target.value as ManagedFileType)}
                 className={selectClass}
               >
                 {MANAGED_FILE_TYPES.filter((t) => t !== "Template").map((t) => (
@@ -332,18 +354,20 @@ export function FileUploadDialog({
                   <Label htmlFor="uf-property">Property *</Label>
                   <select
                     id="uf-property"
-                    value={propertyId}
+                    value={selectedProperty.propertyId}
                     onChange={(e) => {
-                      const nextProp = FILES_PROPERTY_CATALOG.find(
+                      const nextProp = selectableProperties.find(
                         (p) => p.propertyId === e.target.value
                       );
                       setPropertyId(e.target.value);
                       setUnitName("");
-                      if (nextProp) setBranch(nextProp.branch);
+                      if (nextProp && selectableBranches.includes(nextProp.branch)) {
+                        setBranch(nextProp.branch);
+                      }
                     }}
                     className={selectClass}
                   >
-                    {FILES_PROPERTY_CATALOG.map((p) => (
+                    {selectableProperties.map((p) => (
                       <option key={p.propertyId} value={p.propertyId}>
                         {p.propertyName}
                       </option>
@@ -432,18 +456,96 @@ export function FileUploadDialog({
               <Label htmlFor="uf-branch">Branch *</Label>
               <select
                 id="uf-branch"
-                value={branch}
+                value={effectiveBranch}
+                disabled={selectableBranches.length <= 1}
                 onChange={(e) => setBranch(e.target.value as FilesBranch)}
-                className={selectClass}
+                className={cn(
+                  selectClass,
+                  selectableBranches.length <= 1 && "bg-[#FAF8F4] cursor-not-allowed"
+                )}
               >
-                {FILES_BRANCHES.map((b) => (
+                {selectableBranches.map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>
                 ))}
               </select>
             </div>
+          </div>
 
+          <MultiDocumentUpload
+            id="repo-upload-file"
+            items={stagedFiles}
+            acceptedExtensions={ACCEPTED_FILE_EXTS}
+            maxSizeBytes={MAX_BYTES}
+            onAddItems={(newItems) => {
+              setError(null);
+              setUploadResults([]);
+              setStagedFiles((prev) => [
+                ...prev,
+                ...newItems.map((item) => ({
+                  ...item,
+                  documentName: item.fileName,
+                  managedFileType: defaultFileType,
+                })),
+              ]);
+            }}
+            onRemoveItem={(id) =>
+              setStagedFiles((prev) => prev.filter((item) => item.id !== id))
+            }
+            renderItemControls={(item) => {
+              const entry = stagedFiles.find((f) => f.id === item.id);
+              if (!entry) return null;
+              return (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor={`rname-${item.id}`} className="text-[11px]">
+                      Document Name *
+                    </Label>
+                    <Input
+                      id={`rname-${item.id}`}
+                      value={entry.documentName}
+                      onChange={(e) =>
+                        setStagedFiles((prev) =>
+                          prev.map((f) =>
+                            f.id === item.id ? { ...f, documentName: e.target.value } : f
+                          )
+                        )
+                      }
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={`rtype-${item.id}`} className="text-[11px]">
+                      Category / File Type *
+                    </Label>
+                    <select
+                      id={`rtype-${item.id}`}
+                      value={entry.managedFileType}
+                      onChange={(e) =>
+                        setStagedFiles((prev) =>
+                          prev.map((f) =>
+                            f.id === item.id
+                              ? { ...f, managedFileType: e.target.value as ManagedFileType }
+                              : f
+                          )
+                        )
+                      }
+                      className="flex h-9 w-full rounded-md border border-[#DCD6CC] bg-white px-2.5 text-xs text-[#252B35]"
+                    >
+                      {MANAGED_FILE_TYPES.filter((t) => t !== "Template").map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            }}
+          />
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             {/* Access Permissions */}
             <div className="space-y-1.5 sm:col-span-2">
               <Label>Access Permissions *</Label>
@@ -482,22 +584,35 @@ export function FileUploadDialog({
             </div>
           </div>
 
-          {progress !== null && (
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs text-[#667085]">
-                <span>Uploading file...</span>
-                <span>{progress}%</span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#E5E7EB]">
-                <div
-                  className="h-full rounded-full bg-[#102541] transition-all duration-200"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
+          {uploadResults.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] p-3 text-xs">
+              <p className="font-semibold text-[#102541]">Upload Session Results</p>
+              {uploadResults.map((res, idx) => (
+                <div key={idx} className="flex items-start gap-2">
+                  {res.ok ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#15803D]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <AlertTriangle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B91C1C]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className={res.ok ? "text-[#15803D]" : "text-[#B91C1C]"}>
+                    <strong>{res.fileName}:</strong> {res.message}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
 
-          {error && <p className="text-xs font-medium text-[#DC2626]">{error}</p>}
+          {error && (
+            <p role="alert" className="text-xs font-medium text-[#DC2626]">
+              {error}
+            </p>
+          )}
 
           <DialogFooter>
             <Button
@@ -505,14 +620,17 @@ export function FileUploadDialog({
               variant="outline"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              Close
             </Button>
             <Button
               type="submit"
-              disabled={progress !== null}
+              disabled={stagedFiles.length === 0}
               className="bg-[#102541] text-white hover:bg-[#19355B]"
             >
-              Upload File
+              Upload{" "}
+              {stagedFiles.length > 0
+                ? `${stagedFiles.length} ${stagedFiles.length === 1 ? "File" : "Files"}`
+                : "Files"}
             </Button>
           </DialogFooter>
         </form>
@@ -850,7 +968,17 @@ export function FilePreviewDialog({
               <div className="flex items-center justify-between gap-4 py-2.5">
                 <dt className="text-[#667085]">Linked To</dt>
                 <dd className="text-right font-medium text-[#252B35]">
-                  {file.linkedHref ? (
+                  {file.linkedHref?.startsWith("/properties/") ? (
+                    <SafePropertyLink
+                      reference={{ propertyName: file.propertyName }}
+                      showUnlinkedBadge
+                      className="inline-flex items-center gap-1 text-[#102541] underline underline-offset-2"
+                      unresolvedClassName="justify-end font-medium text-[#252B35]"
+                    >
+                      {file.linkedLabel}
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </SafePropertyLink>
+                  ) : file.linkedHref ? (
                     <Link
                       href={file.linkedHref}
                       className="inline-flex items-center gap-1 text-[#102541] underline underline-offset-2"

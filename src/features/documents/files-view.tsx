@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  Building2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -31,10 +32,12 @@ import {
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { EmptyState } from "@/components/shared/state-views";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { RoleGuard } from "@/components/shared/role-guard";
 import {
   exportRowsToCsv,
   triggerMockPdfDownload,
 } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   FilesModuleTabs,
   FilesPageHeader,
@@ -57,8 +60,12 @@ import {
   LINKED_RECORD_TYPES,
   MANAGED_FILE_TYPES,
   type FileRepositoryRecord,
+  type FilesBranch,
 } from "@/features/documents/data/files-notifications-data";
 import { useAuth } from "@/hooks/use-auth";
+import { useBranch } from "@/hooks/use-branch";
+import { usePermissions } from "@/hooks/use-permissions";
+import { getBranchDisplayName } from "@/lib/branch-display";
 import { cn } from "@/lib/utils";
 
 export const FILES_TABS = [
@@ -69,7 +76,19 @@ export const FILES_TABS = [
 const PAGE_SIZE = 5;
 
 export function FilesView() {
+  return (
+    <RoleGuard requiredPermission="files:view">
+      <FilesViewContent />
+    </RoleGuard>
+  );
+}
+
+function FilesViewContent() {
   const { user } = useAuth();
+  const { can } = usePermissions();
+  const canWriteFiles = can("files:write");
+  const { accessibleBranches, canAccessAllBranches, hasBranchAssignment, activeBranchName } =
+    useBranch();
   const {
     files,
     kpis,
@@ -82,6 +101,15 @@ export function FilesView() {
     addTemplate,
     updateTemplate,
   } = useFilesNotifications();
+
+  const allowedBranchNames = useMemo<FilesBranch[]>(() => {
+    if (!hasBranchAssignment) return [];
+    if (canAccessAllBranches) return [...FILES_BRANCHES];
+    const allowedSet = new Set(
+      accessibleBranches.map((b) => getBranchDisplayName(b.id, b.name))
+    );
+    return FILES_BRANCHES.filter((b) => allowedSet.has(b));
+  }, [accessibleBranches, canAccessAllBranches, hasBranchAssignment]);
 
   // Filter draft & applied state
   const [kpiFilter, setKpiFilter] = useState<KpiQuickFilter>("all");
@@ -111,21 +139,40 @@ export function FilesView() {
   const [deleteTarget, setDeleteTarget] = useState<FileRepositoryRecord | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
-  // Role-aware access check: hide strictly Admin-only files from non-privileged mock roles
+  // Role-aware + branch-aware access check:
+  // 1. Fail-closed branch scoping: users only see documents in their accessible branches.
+  // 2. Hide strictly Admin-only files from non-privileged mock roles.
   const visibleByRole = useMemo(() => {
+    if (!hasBranchAssignment) return [];
+    const allowedBranchSet = new Set<string>(allowedBranchNames);
+    const branchScoped = canAccessAllBranches
+      ? files
+      : files.filter((file) => allowedBranchSet.has(file.branch));
+
     const roleName = (user?.role ?? "Super Admin").toLowerCase();
     const isAdminOrManager =
       roleName.includes("admin") ||
       roleName.includes("director") ||
       roleName.includes("manager");
-    if (isAdminOrManager) return files;
-    return files.filter((file) => {
+    if (isAdminOrManager) return branchScoped;
+    return branchScoped.filter((file) => {
       const onlyAdmin =
         file.accessRoles.length > 0 &&
         file.accessRoles.every((r) => r.toLowerCase() === "admin");
       return !onlyAdmin;
     });
-  }, [files, user?.role]);
+  }, [files, user?.role, hasBranchAssignment, canAccessAllBranches, allowedBranchNames]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of visibleByRole) {
+      counts.set(f.fileType, (counts.get(f.fileType) ?? 0) + 1);
+    }
+    return MANAGED_FILE_TYPES.filter((t) => (counts.get(t) ?? 0) > 0).map((t) => ({
+      type: t,
+      count: counts.get(t) ?? 0,
+    }));
+  }, [visibleByRole]);
 
   const handleApply = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -154,7 +201,11 @@ export function FilesView() {
     const q = (appliedSearch || searchDraft).trim().toLowerCase();
     const typeFilter = appliedFileType !== "All" ? appliedFileType : fileTypeDraft;
     const linkedFilter = appliedLinkedTo !== "All" ? appliedLinkedTo : linkedToDraft;
-    const branchFilter = appliedBranch !== "All" ? appliedBranch : branchDraft;
+    const branchFilter = !canAccessAllBranches
+      ? "All"
+      : appliedBranch !== "All"
+        ? appliedBranch
+        : branchDraft;
 
     return visibleByRole.filter((file) => {
       if (kpiFilter !== "all" && file.kpiBucket !== kpiFilter) return false;
@@ -192,6 +243,7 @@ export function FilesView() {
     linkedToDraft,
     appliedBranch,
     branchDraft,
+    canAccessAllBranches,
   ]);
 
   const totalItems = filteredFiles.length;
@@ -320,6 +372,60 @@ export function FilesView() {
         }}
       />
 
+      {/* Category Quick-Filter Pills */}
+      {categoryCounts.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter files by document category"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setFileTypeDraft("All");
+              setAppliedFileType("All");
+              setPage(1);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+              fileTypeDraft === "All"
+                ? "border-[#102541] bg-[#102541] text-white"
+                : "border-[#DCD6CC] bg-white text-[#252B35] hover:bg-[#FAF8F4]"
+            )}
+          >
+            <span>All Categories</span>
+            <span className="rounded-full bg-black/10 px-1.5 text-[10px] font-semibold tabular-nums">
+              {visibleByRole.length}
+            </span>
+          </button>
+          {categoryCounts.map(({ type, count }) => {
+            const active = fileTypeDraft === type;
+            return (
+              <button
+                key={type}
+                type="button"
+                onClick={() => {
+                  setFileTypeDraft(type);
+                  setAppliedFileType(type);
+                  setPage(1);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  active
+                    ? "border-[#102541] bg-[#102541] text-white"
+                    : "border-[#DCD6CC] bg-white text-[#252B35] hover:bg-[#FAF8F4]"
+                )}
+              >
+                <span>{type}</span>
+                <span className="rounded-full bg-black/10 px-1.5 text-[10px] font-semibold tabular-nums">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Search & Multi-Filter Toolbar */}
       <form
         onSubmit={handleApply}
@@ -378,22 +484,29 @@ export function FilesView() {
             ))}
           </select>
 
-          <select
-            aria-label="Filter by Branch"
-            value={branchDraft}
-            onChange={(e) => {
-              setBranchDraft(e.target.value);
-              setPage(1);
-            }}
-            className={selectClass}
-          >
-            <option value="All">Branch</option>
-            {FILES_BRANCHES.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
+          {canAccessAllBranches ? (
+            <select
+              aria-label="Filter by Branch"
+              value={branchDraft}
+              onChange={(e) => {
+                setBranchDraft(e.target.value);
+                setPage(1);
+              }}
+              className={selectClass}
+            >
+              <option value="All">All Branches</option>
+              {allowedBranchNames.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="flex h-10 items-center gap-1.5 rounded-lg border border-[#DCD6CC] bg-[#FAF8F4] px-3 text-xs font-medium text-[#102541]">
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-[#B8955C]" aria-hidden="true" />
+              <span>{activeBranchName}</span>
+            </div>
+          )}
 
           <Button
             type="submit"
@@ -527,19 +640,35 @@ export function FilesView() {
                         </button>
                       </td>
                       <td className="px-4 py-4 text-center text-[#252B35]">
-                        {file.fileType}
+                        <span className="inline-flex items-center rounded-md border border-[#E5E0D8] bg-[#FAF8F4] px-2 py-0.5 text-xs font-medium text-[#102541]">
+                          {file.fileType}
+                        </span>
                       </td>
                       <td className="px-4 py-4 text-center text-[#252B35]">
-                        {file.linkedHref ? (
-                          <Link
-                            href={file.linkedHref}
-                            className="hover:text-[#102541] hover:underline"
-                          >
-                            {file.linkedLabel}
-                          </Link>
-                        ) : (
-                          <span className="text-[#667085]">{file.linkedLabel}</span>
-                        )}
+                        <div>
+                          {file.linkedHref?.startsWith("/properties/") ? (
+                            <SafePropertyLink
+                              reference={{ propertyName: file.propertyName }}
+                              showUnlinkedBadge
+                              className="hover:text-[#102541] hover:underline"
+                              unresolvedClassName="justify-center text-[#252B35]"
+                            >
+                              {file.linkedLabel}
+                            </SafePropertyLink>
+                          ) : file.linkedHref ? (
+                            <Link
+                              href={file.linkedHref}
+                              className="hover:text-[#102541] hover:underline"
+                            >
+                              {file.linkedLabel}
+                            </Link>
+                          ) : (
+                            <span className="text-[#667085]">{file.linkedLabel}</span>
+                          )}
+                          <span className="mt-0.5 block text-[11px] text-[#667085]">
+                            {file.branch}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-4 text-center whitespace-nowrap text-[#252B35]">
                         {file.uploadedOn}
@@ -580,56 +709,60 @@ export function FilesView() {
                                 />
                                 Download
                               </DropdownMenuItem>
-                              {file.fileType === "Template" ? (
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    setEditingTemplate(file);
-                                    setTemplateOpen(true);
-                                  }}
-                                >
-                                  <Pencil
-                                    className="h-4 w-4 text-[#667085]"
-                                    aria-hidden="true"
-                                  />
-                                  Edit Template
-                                </DropdownMenuItem>
-                              ) : (
-                                <DropdownMenuItem
-                                  onSelect={() => setEditMetadataFile(file)}
-                                >
-                                  <Pencil
-                                    className="h-4 w-4 text-[#667085]"
-                                    aria-hidden="true"
-                                  />
-                                  Edit Metadata
-                                </DropdownMenuItem>
+                              {canWriteFiles && (
+                                <>
+                                  {file.fileType === "Template" ? (
+                                    <DropdownMenuItem
+                                      onSelect={() => {
+                                        setEditingTemplate(file);
+                                        setTemplateOpen(true);
+                                      }}
+                                    >
+                                      <Pencil
+                                        className="h-4 w-4 text-[#667085]"
+                                        aria-hidden="true"
+                                      />
+                                      Edit Template
+                                    </DropdownMenuItem>
+                                  ) : (
+                                    <DropdownMenuItem
+                                      onSelect={() => setEditMetadataFile(file)}
+                                    >
+                                      <Pencil
+                                        className="h-4 w-4 text-[#667085]"
+                                        aria-hidden="true"
+                                      />
+                                      Edit Metadata
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuItem
+                                    onSelect={() => setReplaceFile(file)}
+                                  >
+                                    <RefreshCw
+                                      className="h-4 w-4 text-[#667085]"
+                                      aria-hidden="true"
+                                    />
+                                    Replace File
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onSelect={() => setPermissionsFile(file)}
+                                  >
+                                    <Lock
+                                      className="h-4 w-4 text-[#667085]"
+                                      aria-hidden="true"
+                                    />
+                                    Change Access Permissions
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    onSelect={() => setDeleteTarget(file)}
+                                    className="text-[#DC2626] focus:text-[#DC2626]"
+                                  >
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    Delete File
+                                  </DropdownMenuItem>
+                                </>
                               )}
-                              <DropdownMenuItem
-                                onSelect={() => setReplaceFile(file)}
-                              >
-                                <RefreshCw
-                                  className="h-4 w-4 text-[#667085]"
-                                  aria-hidden="true"
-                                />
-                                Replace File
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => setPermissionsFile(file)}
-                              >
-                                <Lock
-                                  className="h-4 w-4 text-[#667085]"
-                                  aria-hidden="true"
-                                />
-                                Change Access Permissions
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => setDeleteTarget(file)}
-                                className="text-[#DC2626] focus:text-[#DC2626]"
-                              >
-                                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                                Delete File
-                              </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
@@ -705,104 +838,118 @@ export function FilesView() {
       )}
 
       {/* Dialogs */}
-      <FileUploadDialog
-        open={uploadOpen}
-        onOpenChange={setUploadOpen}
-        onUpload={(payload) => {
-          const created = uploadFile(payload);
-          toast.success(`Uploaded ${created.fileName} (Mock preview)`);
-        }}
-      />
+      {canWriteFiles && (
+        <>
+          <FileUploadDialog
+            open={uploadOpen}
+            onOpenChange={setUploadOpen}
+            allowedBranches={allowedBranchNames}
+            onUpload={(payload) => {
+              if (!canWriteFiles) return;
+              uploadFile(payload);
+            }}
+          />
 
-      <AddTemplateDialog
-        key={editingTemplate?.id ?? "new-template"}
-        open={templateOpen}
-        onOpenChange={(open) => {
-          setTemplateOpen(open);
-          if (!open) setEditingTemplate(null);
-        }}
-        editingTemplate={editingTemplate}
-        onSave={(payload, editingId) => {
-          if (editingId) {
-            updateTemplate(editingId, payload);
-            toast.success(`Updated template ${payload.templateName}`);
-          } else {
-            const created = addTemplate(payload);
-            toast.success(`Added template ${created.fileName}`);
-          }
-        }}
-      />
+          <AddTemplateDialog
+            key={editingTemplate?.id ?? "new-template"}
+            open={templateOpen}
+            onOpenChange={(open) => {
+              setTemplateOpen(open);
+              if (!open) setEditingTemplate(null);
+            }}
+            editingTemplate={editingTemplate}
+            onSave={(payload, editingId) => {
+              if (!canWriteFiles) return;
+              if (editingId) {
+                updateTemplate(editingId, payload);
+                toast.success(`Updated template ${payload.templateName}`);
+              } else {
+                const created = addTemplate(payload);
+                toast.success(`Added template ${created.fileName}`);
+              }
+            }}
+          />
+        </>
+      )}
 
       <FilePreviewDialog
         file={previewFile}
         onOpenChange={(open) => !open && setPreviewFile(null)}
       />
 
-      <FileEditMetadataDialog
-        key={editMetadataFile?.id ?? "edit-meta"}
-        file={editMetadataFile}
-        onOpenChange={(open) => !open && setEditMetadataFile(null)}
-        onSave={(fileId, patch) => {
-          updateFileMetadata(fileId, patch);
-          toast.success("Updated file metadata");
-        }}
-      />
+      {canWriteFiles && (
+        <>
+          <FileEditMetadataDialog
+            key={editMetadataFile?.id ?? "edit-meta"}
+            file={editMetadataFile}
+            onOpenChange={(open) => !open && setEditMetadataFile(null)}
+            onSave={(fileId, patch) => {
+              if (!canWriteFiles) return;
+              updateFileMetadata(fileId, patch);
+              toast.success("Updated file metadata");
+            }}
+          />
 
-      <FileReplaceDialog
-        key={replaceFile?.id ?? "replace-file"}
-        file={replaceFile}
-        onOpenChange={(open) => !open && setReplaceFile(null)}
-        onReplace={(fileId, replacement) => {
-          replaceFileBinary(fileId, replacement);
-          toast.success(`Replaced file with ${replacement.fileName}`);
-        }}
-      />
+          <FileReplaceDialog
+            key={replaceFile?.id ?? "replace-file"}
+            file={replaceFile}
+            onOpenChange={(open) => !open && setReplaceFile(null)}
+            onReplace={(fileId, replacement) => {
+              if (!canWriteFiles) return;
+              replaceFileBinary(fileId, replacement);
+              toast.success(`Replaced file with ${replacement.fileName}`);
+            }}
+          />
 
-      <FilePermissionsDialog
-        key={permissionsFile?.id ?? "edit-perms"}
-        file={permissionsFile}
-        onOpenChange={(open) => !open && setPermissionsFile(null)}
-        onSave={(fileId, roles) => {
-          updateFilePermissions(fileId, roles);
-          toast.success("Updated access permissions");
-        }}
-      />
+          <FilePermissionsDialog
+            key={permissionsFile?.id ?? "edit-perms"}
+            file={permissionsFile}
+            onOpenChange={(open) => !open && setPermissionsFile(null)}
+            onSave={(fileId, roles) => {
+              if (!canWriteFiles) return;
+              updateFilePermissions(fileId, roles);
+              toast.success("Updated access permissions");
+            }}
+          />
 
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="Delete File"
-        description={
-          deleteTarget
-            ? `Permanently remove "${deleteTarget.fileName}" from Files & Templates?`
-            : ""
-        }
-        confirmLabel="Delete File"
-        destructive
-        onConfirm={() => {
-          if (!deleteTarget) return;
-          deleteFile(deleteTarget.id);
-          setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
-          toast.success(`Deleted ${deleteTarget.fileName}`);
-          setDeleteTarget(null);
-        }}
-      />
+          <ConfirmDialog
+            open={deleteTarget !== null}
+            onOpenChange={(open) => !open && setDeleteTarget(null)}
+            title="Delete File"
+            description={
+              deleteTarget
+                ? `Permanently remove "${deleteTarget.fileName}" from Files & Templates?`
+                : ""
+            }
+            confirmLabel="Delete File"
+            destructive
+            onConfirm={() => {
+              if (!canWriteFiles || !deleteTarget) return;
+              deleteFile(deleteTarget.id);
+              setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
+              toast.success(`Deleted ${deleteTarget.fileName}`);
+              setDeleteTarget(null);
+            }}
+          />
 
-      <ConfirmDialog
-        open={bulkDeleteOpen}
-        onOpenChange={setBulkDeleteOpen}
-        title="Delete Selected Files"
-        description={`Remove ${selectedIds.length} selected file${selectedIds.length === 1 ? "" : "s"} from Files & Templates? This action cannot be undone.`}
-        confirmLabel="Delete Selected"
-        destructive
-        onConfirm={() => {
-          const count = selectedIds.length;
-          bulkDeleteFiles(selectedIds);
-          setSelectedIds([]);
-          setBulkDeleteOpen(false);
-          toast.success(`Deleted ${count} selected files`);
-        }}
-      />
+          <ConfirmDialog
+            open={bulkDeleteOpen}
+            onOpenChange={setBulkDeleteOpen}
+            title="Delete Selected Files"
+            description={`Remove ${selectedIds.length} selected file${selectedIds.length === 1 ? "" : "s"} from Files & Templates? This action cannot be undone.`}
+            confirmLabel="Delete Selected"
+            destructive
+            onConfirm={() => {
+              if (!canWriteFiles) return;
+              const count = selectedIds.length;
+              bulkDeleteFiles(selectedIds);
+              setSelectedIds([]);
+              setBulkDeleteOpen(false);
+              toast.success(`Deleted ${count} selected files`);
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -12,11 +12,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { PermissionGate } from "@/components/shared/permission-gate";
 import {
   DocumentPreviewDialog,
   type PreviewDocumentData,
 } from "@/features/properties/shared/document-preview-dialog";
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import { ComplianceStatusBadge } from "@/features/compliance/components/compliance-status-badge";
 import { useComplianceStore } from "@/features/compliance/context/compliance-store-context";
 import {
@@ -97,12 +99,14 @@ export function ComplianceOverviewView({ recordId }: { recordId: string }) {
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="font-medium text-[#222222]">Property</dt>
               <dd className="text-right">
-                <Link
-                  href={`/properties/${record.propertyId}`}
+                <SafePropertyLink
+                  reference={{ propertyName: record.propertyName }}
+                  showUnlinkedBadge
                   className="font-medium text-[#0D203B] hover:underline"
+                  unresolvedClassName="justify-end font-medium text-[#252B35]"
                 >
                   {record.propertyName}
-                </Link>
+                </SafePropertyLink>
               </dd>
             </div>
             <DetailRow label="Unit" value={record.unitName} />
@@ -184,16 +188,18 @@ export function ComplianceOverviewView({ recordId }: { recordId: string }) {
               {warningMessage}
             </div>
 
-            <div className="flex justify-center">
-              <Button
-                asChild
-                className="h-10 rounded-lg bg-[#0D203B] px-6 text-sm font-medium text-white hover:bg-[#17335C]"
-              >
-                <Link href={`/compliance/${record.id}/replace`}>
-                  Renew / Update Certificate
-                </Link>
-              </Button>
-            </div>
+            <PermissionGate permission="compliance:write">
+              <div className="flex justify-center">
+                <Button
+                  asChild
+                  className="h-10 rounded-lg bg-[#0D203B] px-6 text-sm font-medium text-white hover:bg-[#17335C]"
+                >
+                  <Link href={`/compliance/${record.id}/replace`}>
+                    Renew / Update Certificate
+                  </Link>
+                </Button>
+              </div>
+            </PermissionGate>
           </section>
         </div>
       </div>

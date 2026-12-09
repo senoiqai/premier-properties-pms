@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/state-views";
 import { exportRowsToCsv } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   FinanceNavTabs,
   FinanceStatusBadge,
@@ -597,12 +598,20 @@ export function LandlordPayoutsView() {
                   >
                     View Landlord Profile
                   </Link>
-                  <Link
-                    href={`/properties/${activePayout.propertyId}`}
+                  <SafePropertyLink
+                    reference={{ propertyName: activePayout.propertyName }}
                     className="font-semibold text-[#0D203B] underline underline-offset-2"
+                    unresolvedFallback={
+                      <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B]">
+                        <span>Property: {activePayout.propertyName}</span>
+                        <span className="inline-flex items-center rounded border border-[#E5E7EB] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                          Not linked
+                        </span>
+                      </span>
+                    }
                   >
                     View Property ({activePayout.propertyName})
-                  </Link>
+                  </SafePropertyLink>
                 </div>
 
                 {/* Gross Rent, Deductions & Net Payable Breakdown */}

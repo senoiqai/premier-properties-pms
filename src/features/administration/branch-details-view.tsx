@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { RoleGuard } from "@/components/shared/role-guard";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -743,12 +744,17 @@ export function BranchDetailsView({ branchId }: { branchId: string }) {
                           {prop.propertyCode}
                         </td>
                         <td className="px-4 py-3.5">
-                          <Link
-                            href={`/properties/${prop.propertyRouteId}`}
+                          <SafePropertyLink
+                            reference={{
+                              address: prop.address,
+                              postcode: prop.postcode,
+                            }}
+                            showUnlinkedBadge
                             className="font-medium text-[#102541] hover:text-[#B8955C] hover:underline"
+                            unresolvedClassName="font-medium text-[#252B35]"
                           >
                             {prop.address}
-                          </Link>
+                          </SafePropertyLink>
                           <span className="ml-2 text-xs text-[#667085]">{prop.postcode}</span>
                         </td>
                         <td className="px-4 py-3.5 text-sm text-[#252B35]">{prop.type}</td>
@@ -758,13 +764,21 @@ export function BranchDetailsView({ branchId }: { branchId: string }) {
                         </td>
                         <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            <Link
-                              href={`/properties/${prop.propertyRouteId}`}
+                            <SafePropertyLink
+                              reference={{
+                                address: prop.address,
+                                postcode: prop.postcode,
+                              }}
                               className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#252B35] transition-colors hover:border-[#B8955C] hover:text-[#102541]"
+                              unresolvedFallback={
+                                <span className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#94A3B8]">
+                                  Not linked
+                                </span>
+                              }
                             >
                               <Eye className="h-3.5 w-3.5 text-[#667085]" aria-hidden="true" />
                               View
-                            </Link>
+                            </SafePropertyLink>
                             <button
                               type="button"
                               onClick={() => {

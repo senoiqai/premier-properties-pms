@@ -32,6 +32,7 @@ import {
   exportRowsToCsv,
   triggerMockPdfDownload,
 } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   FinanceNavTabs,
   FinanceStatusBadge,
@@ -766,12 +767,20 @@ export function RentIncomeView() {
 
               {/* Cross-module Links */}
               <div className="flex flex-wrap items-center gap-4 text-xs text-[#666666]">
-                <Link
-                  href={`/properties/${activeRecord.propertyId}`}
+                <SafePropertyLink
+                  reference={{ propertyName: activeRecord.propertyName }}
                   className="font-semibold text-[#0D203B] underline underline-offset-2"
+                  unresolvedFallback={
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B]">
+                      <span>Property: {activeRecord.propertyName}</span>
+                      <span className="inline-flex items-center rounded border border-[#E5E7EB] bg-[#F8FAFC] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                        Not linked
+                      </span>
+                    </span>
+                  }
                 >
                   View Property ({activeRecord.propertyName})
-                </Link>
+                </SafePropertyLink>
                 {activeRecord.tenantId && (
                   <Link
                     href={`/tenants/${activeRecord.tenantId}`}

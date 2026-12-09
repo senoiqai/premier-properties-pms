@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   Building2,
   ExternalLink,
@@ -137,13 +137,18 @@ export function LandlordOverviewView({ landlordId }: { landlordId: string }) {
                       {prop.guaranteedRentStatus}
                     </td>
                     <td className="px-4 py-3.5 text-center">
-                      <Link
-                        href={`/properties/${prop.propertyId}`}
+                      <SafePropertyLink
+                        reference={{ propertyName: prop.propertyAddress }}
                         className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] transition-colors hover:text-[#102541]"
+                        unresolvedFallback={
+                          <span className="inline-flex items-center rounded border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
+                            Not linked
+                          </span>
+                        }
                       >
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         View Property
-                      </Link>
+                      </SafePropertyLink>
                     </td>
                   </tr>
                 ))}

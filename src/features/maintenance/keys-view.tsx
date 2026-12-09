@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { KeyRound, RotateCcw } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { KeyRound, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { ModuleRouteTabs } from "@/components/navigation/module-tabs";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { RoleGuard } from "@/components/shared/role-guard";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
@@ -23,12 +25,28 @@ import {
 } from "@/components/ui/dialog";
 import { MAINTENANCE_TABS } from "@/features/maintenance/maintenance-jobs-view";
 import { useBranch } from "@/hooks/use-branch";
+import { usePermissions } from "@/hooks/use-permissions";
 import { keysService } from "@/services/api";
 import type { KeyRecord } from "@/types/entities";
 import { formatDate } from "@/lib/utils";
+import { getBranchDisplayName } from "@/lib/branch-display";
 
 export function KeyRegisterView() {
-  const { activeBranchId } = useBranch();
+  return (
+    <RoleGuard requiredPermission="keys:view">
+      <KeyRegisterViewContent />
+    </RoleGuard>
+  );
+}
+
+function KeyRegisterViewContent() {
+  const searchParams = useSearchParams();
+  const { activeBranchId, hasBranchAssignment, canAccessBranch } = useBranch();
+  const { can } = usePermissions();
+  const canWriteKeys = can("keys:write");
+  const urlKeyTag = searchParams.get("keyTag")?.trim() ?? "";
+  const [clearedKeyTag, setClearedKeyTag] = useState<string | null>(null);
+  const focusedKeyTag = clearedKeyTag === urlKeyTag ? "" : urlKeyTag;
   const [keys, setKeys] = useState<KeyRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [signOutTarget, setSignOutTarget] = useState<KeyRecord | null>(null);
@@ -39,14 +57,45 @@ export function KeyRegisterView() {
   const [dueBackAt, setDueBackAt] = useState("2026-12-06");
 
   useEffect(() => {
+    let active = true;
+    if (!hasBranchAssignment || !activeBranchId) {
+      return () => {
+        active = false;
+      };
+    }
     keysService
       .list(activeBranchId)
-      .then(setKeys)
-      .finally(() => setLoading(false));
-  }, [activeBranchId]);
+      .then((data) => {
+        if (!active) return;
+        setKeys(data.filter((k) => canAccessBranch(k.branchId)));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeBranchId, hasBranchAssignment, canAccessBranch]);
+
+  const scopedKeys = useMemo(
+    () =>
+      hasBranchAssignment && activeBranchId
+        ? keys.filter((k) => canAccessBranch(k.branchId))
+        : [],
+    [keys, hasBranchAssignment, activeBranchId, canAccessBranch]
+  );
+
+  const isTableLoading = hasBranchAssignment && activeBranchId ? loading : false;
+
+  const displayedKeys = useMemo(() => {
+    if (!focusedKeyTag) return scopedKeys;
+    const normalized = focusedKeyTag.toLowerCase();
+    return scopedKeys.filter((k) => k.keyTag.toLowerCase() === normalized);
+  }, [scopedKeys, focusedKeyTag]);
 
   const handleConfirmSignOut = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canWriteKeys) return;
     if (!signOutTarget || !holderName.trim()) return;
     const updated = await keysService.signOut(signOutTarget.id, holderName, holderRole, dueBackAt);
     setKeys((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
@@ -56,6 +105,7 @@ export function KeyRegisterView() {
   };
 
   const handleConfirmReturn = async () => {
+    if (!canWriteKeys) return;
     if (!returnTarget) return;
     const updated = await keysService.returnKey(returnTarget.id);
     setKeys((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
@@ -76,7 +126,9 @@ export function KeyRegisterView() {
         cell: ({ row }) => (
           <div>
             <p className="font-semibold text-[#0B1F3B]">{row.original.propertyTitle}</p>
-            <p className="text-xs text-[#8A8F98]">{row.original.keyType} · {row.original.branchName}</p>
+            <p className="text-xs text-[#8A8F98]">
+              {row.original.keyType} · {getBranchDisplayName(row.original.branchId, row.original.branchName)}
+            </p>
           </div>
         ),
       },
@@ -134,14 +186,53 @@ export function KeyRegisterView() {
 
       <ModuleRouteTabs items={MAINTENANCE_TABS} ariaLabel="Maintenance module sections" />
 
-      <Card className="p-5">
+      <Card className="p-5 space-y-4">
+        {focusedKeyTag && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] px-3.5 py-2 text-xs">
+            <span className="text-[#252B35]">
+              Filtered to key record{" "}
+              <span className="font-mono font-semibold text-[#102541]">{focusedKeyTag}</span>
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setClearedKeyTag(urlKeyTag)}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Show all keys
+            </Button>
+          </div>
+        )}
         <DataTable
-          data={keys}
+          data={displayedKeys}
           columns={columns}
           caption="Branch key register"
           showSearch
           searchPlaceholder="Search key tag, property, or holder..."
-          isLoading={loading}
+          isLoading={isTableLoading}
+          emptyTitle={
+            focusedKeyTag
+              ? "Key record unavailable in your branch scope"
+              : "No key records found"
+          }
+          emptyDescription={
+            focusedKeyTag
+              ? `No accessible key record matching "${focusedKeyTag}" was found for your current branch scope.`
+              : "No key records match the current filter."
+          }
+          emptyAction={
+            focusedKeyTag ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setClearedKeyTag(urlKeyTag)}
+              >
+                Show all keys
+              </Button>
+            ) : undefined
+          }
         />
       </Card>
 

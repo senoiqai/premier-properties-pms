@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import Link from "next/link";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   Bar,
   BarChart,
@@ -141,12 +141,17 @@ export function PortfolioOccupancyReport({
                   return (
                     <tr key={row.id} className="hover:bg-[#FAF8F4]">
                       <td className="px-4 py-3.5">
-                        <Link
-                          href={`/properties/${row.propertyId}`}
+                        <SafePropertyLink
+                          reference={{
+                            propertyName: row.propertyName,
+                            postcode: row.postcode,
+                          }}
+                          showUnlinkedBadge
                           className="font-semibold text-[#102541] hover:underline"
+                          unresolvedClassName="font-semibold text-[#252B35]"
                         >
                           {row.propertyName}
-                        </Link>
+                        </SafePropertyLink>
                         <span className="block text-xs text-[#667085]">
                           {row.postcode}
                         </span>

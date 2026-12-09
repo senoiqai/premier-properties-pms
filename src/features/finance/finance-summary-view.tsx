@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import Link from "next/link";
 import {
   Bar,
   BarChart,
@@ -13,12 +12,10 @@ import {
 } from "recharts";
 import {
   ArrowDownRight,
-  ArrowRight,
   ArrowUpRight,
   BarChart3,
   Coins,
   Download,
-  Eye,
   FileSpreadsheet,
   FileText,
   HandCoins,
@@ -27,14 +24,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { exportRowsToCsv } from "@/features/properties/shared/download-helper";
 import {
   FINANCE_MAIN_TABS,
@@ -49,12 +38,14 @@ import {
   FINANCE_BRANCHES,
   FINANCE_PROPERTIES,
   calcPayoutTotals,
+  calcRentBalance,
   formatGbp,
   formatUkDate,
   isWithinDateRange,
   roundCurrency,
   type DateRangePreset,
   type FinancialStatus,
+  type LandlordPayoutRecord,
 } from "@/features/finance/data/finance-module-data";
 import { cn } from "@/lib/utils";
 
@@ -64,19 +55,19 @@ export const FINANCE_TABS = FINANCE_MAIN_TABS.map(({ label, href }) => ({
   href,
 }));
 
-interface UnifiedTransactionRow {
+type OverviewTenancyFilter = "Private" | "Council";
+
+interface FinanceOverviewRow {
   id: string;
-  dateIso: string;
-  category: string;
-  propertyId: string;
-  propertyUnit: string;
-  payee: string;
-  amount: number;
-  direction: "inflow" | "outflow";
+  tenancyType: OverviewTenancyFilter;
+  landlordRentDue: string | null;
+  propertyAddress: string;
+  rent: number;
+  landlordRent: number | null;
+  commission: number | null;
+  deduction: number | null;
+  balance: number;
   status: FinancialStatus;
-  reference: string;
-  detailHref: string;
-  notes?: string;
 }
 
 const MONTH_LABELS = [
@@ -118,8 +109,7 @@ export function FinanceSummaryView() {
   const [appliedBranch, setAppliedBranch] = useState("All");
   const [appliedProperty, setAppliedProperty] = useState("All");
 
-  const [showAllTransactions, setShowAllTransactions] = useState(false);
-  const [selectedTx, setSelectedTx] = useState<UnifiedTransactionRow | null>(null);
+  const [overviewFilter, setOverviewFilter] = useState<OverviewTenancyFilter>("Private");
 
   const handleApplyFilters = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -289,80 +279,99 @@ export function FinanceSummaryView() {
     });
   }, [filteredRent, filteredPayouts]);
 
-  // Unified Recent Transactions derived from filtered ledgers
-  const transactions = useMemo<UnifiedTransactionRow[]>(() => {
-    const rentTx: UnifiedTransactionRow[] = filteredRent.map((r) => ({
-      id: `tx-${r.id}`,
-      dateIso: r.dueDate,
-      category: r.payerType === "Council" ? "Council Rent" : "Rent Collected",
-      propertyId: r.propertyId,
-      propertyUnit: `${r.propertyName} – ${r.unitName}`,
-      payee: `${r.tenantOrCouncilName} (${r.payerType})`,
-      amount: r.amountPaid > 0 ? r.amountPaid : r.amountDue,
-      direction: "inflow",
-      status: r.status,
-      reference: r.invoiceNumber,
-      detailHref: "/finance/rent-income",
-      notes: `Rent period ${r.rentPeriod} · Due ${formatGbp(r.amountDue, true)} · Paid ${formatGbp(r.amountPaid, true)}`,
-    }));
+  // Finance Overview table rows derived strictly from existing RentIncomeRecord records
+  // and unambiguously 1-to-1 matched LandlordPayoutRecord records (exact propertyId + period
+  // + rentCollected === amountDue, with only 1 rent record and 1 payout record in that bucket).
+  // Missing or ambiguous landlord payout fields are preserved as null ("—") — never fabricated.
+  const overviewRows = useMemo<FinanceOverviewRow[]>(() => {
+    const rentCountsByKey = new Map<string, number>();
+    for (const r of filteredRent) {
+      const key = `${r.propertyId}::${r.rentPeriod}`;
+      rentCountsByKey.set(key, (rentCountsByKey.get(key) ?? 0) + 1);
+    }
 
-    const payoutTx: UnifiedTransactionRow[] = filteredPayouts.map((p) => {
-      const { netPayable, totalDeductions } = calcPayoutTotals(p);
-      return {
-        id: `tx-${p.id}`,
-        dateIso: p.paymentDate ?? p.periodDate,
-        category: "Landlord Payout",
-        propertyId: p.propertyId,
-        propertyUnit: p.propertyName,
-        payee: p.landlordName,
-        amount: netPayable,
-        direction: "outflow",
-        status: p.status,
-        reference: p.payoutReference,
-        detailHref: "/finance/payouts",
-        notes: `Period ${p.payoutPeriod} · Gross rent ${formatGbp(p.rentCollected, true)} less deductions ${formatGbp(totalDeductions, true)}`,
-      };
-    });
+    const payoutsByKey = new Map<string, LandlordPayoutRecord[]>();
+    for (const p of filteredPayouts) {
+      const key = `${p.propertyId}::${p.payoutPeriod}`;
+      const list = payoutsByKey.get(key);
+      if (list) list.push(p);
+      else payoutsByKey.set(key, [p]);
+    }
 
-    const expenseTx: UnifiedTransactionRow[] = filteredExpenses.map((e) => ({
-      id: `tx-${e.id}`,
-      dateIso: e.expenseDate,
-      category: e.category,
-      propertyId: e.propertyId,
-      propertyUnit: e.unitName ? `${e.propertyName} – ${e.unitName}` : e.propertyName,
-      payee: e.contractorOrPayee,
-      amount: e.grossAmount,
-      direction: "outflow",
-      status: e.status,
-      reference: e.paymentReference ?? e.id.toUpperCase(),
-      detailHref: "/finance/expenses",
-      notes: `${e.description} · Net ${formatGbp(e.netAmount, true)} + VAT ${formatGbp(e.vatAmount, true)}`,
-    }));
+    return [...filteredRent]
+      .sort((a, b) => b.dueDate.localeCompare(a.dueDate))
+      .map((r) => {
+        const key = `${r.propertyId}::${r.rentPeriod}`;
+        const matchingPayouts = payoutsByKey.get(key) ?? [];
+        const unambiguousPayout =
+          rentCountsByKey.get(key) === 1 &&
+          matchingPayouts.length === 1 &&
+          matchingPayouts[0].rentCollected === r.amountDue
+            ? matchingPayouts[0]
+            : null;
 
-    return [...rentTx, ...payoutTx, ...expenseTx].sort((a, b) =>
-      b.dateIso.localeCompare(a.dateIso)
-    );
-  }, [filteredRent, filteredPayouts, filteredExpenses]);
+        const payoutTotals = unambiguousPayout ? calcPayoutTotals(unambiguousPayout) : null;
+        const deduction = unambiguousPayout
+          ? roundCurrency(
+              unambiguousPayout.maintenanceDeductions + unambiguousPayout.otherDeductions
+            )
+          : null;
 
-  const visibleTransactions = showAllTransactions
-    ? transactions
-    : transactions.slice(0, 6);
+        return {
+          id: r.id,
+          tenancyType: r.payerType === "Council" ? "Council" : "Private",
+          landlordRentDue: unambiguousPayout ? formatUkDate(unambiguousPayout.periodDate) : null,
+          propertyAddress: `${r.propertyName} – ${r.unitName}`,
+          rent: r.amountDue,
+          landlordRent: payoutTotals ? payoutTotals.netPayable : null,
+          commission: unambiguousPayout ? unambiguousPayout.managementFees : null,
+          deduction,
+          balance: calcRentBalance(r),
+          status: r.status,
+        };
+      });
+  }, [filteredRent, filteredPayouts]);
+
+  const overviewCounts = useMemo(() => {
+    let privateCount = 0;
+    let councilCount = 0;
+    for (const row of overviewRows) {
+      if (row.tenancyType === "Council") councilCount += 1;
+      else privateCount += 1;
+    }
+    return { privateCount, councilCount };
+  }, [overviewRows]);
+
+  const filteredOverviewRows = useMemo(
+    () => overviewRows.filter((row) => row.tenancyType === overviewFilter),
+    [overviewRows, overviewFilter]
+  );
 
   const handleExportCsv = () => {
     exportRowsToCsv(
-      "premier_properties_financial_summary.csv",
-      ["Date", "Reference", "Category", "Property / Unit", "Payee", "Amount (GBP)", "Status"],
-      transactions.map((t) => [
-        formatUkDate(t.dateIso),
-        t.reference,
-        t.category,
-        t.propertyUnit,
-        t.payee,
-        t.amount.toFixed(2),
-        t.status,
+      `premier_properties_finance_overview_${overviewFilter.toLowerCase()}.csv`,
+      [
+        "Landlord Rent Due",
+        "Property Address",
+        "Rent",
+        "Landlord Rent",
+        "Commission",
+        "Deduction",
+        "Balance",
+        "Status",
+      ],
+      filteredOverviewRows.map((row) => [
+        row.landlordRentDue ?? "—",
+        row.propertyAddress,
+        row.rent.toFixed(2),
+        row.landlordRent !== null ? row.landlordRent.toFixed(2) : "—",
+        row.commission !== null ? row.commission.toFixed(2) : "—",
+        row.deduction !== null ? row.deduction.toFixed(2) : "—",
+        row.balance.toFixed(2),
+        row.status,
       ])
     );
-    toast.success(`Exported ${transactions.length} transactions to CSV`);
+    toast.success(`Exported ${filteredOverviewRows.length} ${overviewFilter} records to CSV`);
   };
 
   const handleDownloadStatement = () => {
@@ -684,127 +693,124 @@ export function FinanceSummaryView() {
         </section>
       </div>
 
-      {/* Recent Transactions Card */}
+      {/* Finance Overview Table Card */}
       <section className="rounded-xl border border-[#E5E0D8] bg-white p-6 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-[#222222]">
-            Recent Transactions ({transactions.length})
-          </h2>
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={handleExportCsv}
-              className="h-8 border-[#DCD6CC] text-xs text-[#222222]"
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-base font-bold text-[#222222]">
+              Finance Overview ({filteredOverviewRows.length})
+            </h2>
+            <div
+              role="group"
+              aria-label="Filter Finance Overview by tenancy type"
+              className="inline-flex overflow-hidden rounded-lg border border-[#DCD6CC] bg-white text-xs font-medium"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-              Export CSV
-            </Button>
-            <button
-              type="button"
-              onClick={() => setShowAllTransactions((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D203B] hover:text-[#B89256] cursor-pointer"
-            >
-              {showAllTransactions ? "Show Recent" : "View All"}
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+              {(
+                [
+                  { id: "Private", count: overviewCounts.privateCount },
+                  { id: "Council", count: overviewCounts.councilCount },
+                ] as const
+              ).map((option) => {
+                const active = overviewFilter === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setOverviewFilter(option.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 border-r border-[#DCD6CC] px-3.5 py-1.5 transition-colors last:border-r-0 cursor-pointer",
+                      active
+                        ? "bg-[#0D203B] text-white font-semibold"
+                        : "bg-white text-[#222222] hover:bg-[#FAF8F4]"
+                    )}
+                  >
+                    <span>{option.id}</span>
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
+                        active ? "bg-white/20 text-white" : "bg-[#F3EFE8] text-[#4B5563]"
+                      )}
+                    >
+                      {option.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={handleExportCsv}
+            className="h-8 border-[#DCD6CC] text-xs text-[#222222]"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            Export CSV
+          </Button>
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-[#E5E7EB]">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[#E5E7EB] bg-[#F3F4F6] text-[#222222]">
-                <th className="px-4 py-3 font-semibold">Date</th>
-                <th className="px-4 py-3 font-semibold">Category</th>
-                <th className="px-4 py-3 font-semibold">Property / Unit</th>
-                <th className="px-4 py-3 font-semibold">Payee</th>
-                <th className="px-4 py-3 text-right font-semibold">Amount</th>
-                <th className="px-4 py-3 text-center font-semibold">Status</th>
-                <th className="px-4 py-3 text-center font-semibold">Actions</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">Landlord Rent Due</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">Property Address</th>
+                <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Rent</th>
+                <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
+                  Landlord Rent
+                </th>
+                <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
+                  Commission
+                </th>
+                <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Deduction</th>
+                <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Balance</th>
+                <th className="px-4 py-3 text-center font-semibold whitespace-nowrap">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF0F4]">
-              {visibleTransactions.map((tx) => (
-                <tr key={tx.id} className="transition-colors hover:bg-[#FAF8F4]">
-                  <td className="px-4 py-3.5 whitespace-nowrap text-[#222222]">
-                    {formatUkDate(tx.dateIso)}
-                  </td>
-                  <td className="px-4 py-3.5 font-medium text-[#222222]">
-                    {tx.category}
-                  </td>
-                  <td className="px-4 py-3.5 text-[#222222]">{tx.propertyUnit}</td>
-                  <td className="px-4 py-3.5 text-[#666666]">{tx.payee}</td>
-                  <td className="px-4 py-3.5 text-right font-semibold text-[#222222] whitespace-nowrap">
-                    {formatGbp(tx.amount)}
-                  </td>
-                  <td className="px-4 py-3.5 text-center">
-                    <FinanceStatusBadge status={tx.status} />
-                  </td>
-                  <td className="px-4 py-3.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTx(tx)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#0D203B] cursor-pointer"
-                    >
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      View
-                    </button>
+              {filteredOverviewRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-sm text-[#666666]">
+                    No {overviewFilter} records match the active filters.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredOverviewRows.map((row) => (
+                  <tr key={row.id} className="transition-colors hover:bg-[#FAF8F4]">
+                    <td className="px-4 py-3.5 whitespace-nowrap text-[#222222]">
+                      {row.landlordRentDue ?? "—"}
+                    </td>
+                    <td className="px-4 py-3.5 font-medium text-[#222222]">
+                      {row.propertyAddress}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-semibold text-[#222222] whitespace-nowrap tabular-nums">
+                      {formatGbp(row.rent)}
+                    </td>
+                    <td className="px-4 py-3.5 text-right text-[#222222] whitespace-nowrap tabular-nums">
+                      {row.landlordRent !== null ? formatGbp(row.landlordRent) : "—"}
+                    </td>
+                    <td className="px-4 py-3.5 text-right text-[#666666] whitespace-nowrap tabular-nums">
+                      {row.commission !== null ? formatGbp(row.commission) : "—"}
+                    </td>
+                    <td className="px-4 py-3.5 text-right text-[#666666] whitespace-nowrap tabular-nums">
+                      {row.deduction !== null ? formatGbp(row.deduction) : "—"}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-semibold text-[#222222] whitespace-nowrap tabular-nums">
+                      {formatGbp(row.balance)}
+                    </td>
+                    <td className="px-4 py-3.5 text-center">
+                      <FinanceStatusBadge status={row.status} />
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </section>
-
-      {/* Transaction Detail Modal */}
-      <Dialog
-        open={selectedTx !== null}
-        onOpenChange={(open) => !open && setSelectedTx(null)}
-      >
-        <DialogContent className="max-w-md">
-          {selectedTx && (
-            <>
-              <DialogHeader>
-                <DialogTitle>{selectedTx.category}</DialogTitle>
-                <DialogDescription>
-                  Reference: {selectedTx.reference} · {formatUkDate(selectedTx.dateIso)}
-                </DialogDescription>
-              </DialogHeader>
-              <dl className="divide-y divide-[#EEF0F4] text-sm">
-                <BreakdownRow label="Property / Unit" value={selectedTx.propertyUnit} />
-                <BreakdownRow label="Payee / Payer" value={selectedTx.payee} />
-                <BreakdownRow
-                  label="Amount"
-                  value={formatGbp(selectedTx.amount, true)}
-                />
-                <div className="flex items-center justify-between gap-4 py-2.5">
-                  <dt className="text-[#666666]">Status</dt>
-                  <dd>
-                    <FinanceStatusBadge status={selectedTx.status} />
-                  </dd>
-                </div>
-                {selectedTx.notes && (
-                  <div className="space-y-1 py-2.5">
-                    <dt className="text-[#666666]">Summary</dt>
-                    <dd className="text-xs text-[#222222]">{selectedTx.notes}</dd>
-                  </div>
-                )}
-              </dl>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setSelectedTx(null)}>
-                  Close
-                </Button>
-                <Button asChild className="bg-[#0D203B] text-white hover:bg-[#17335C]">
-                  <Link href={selectedTx.detailHref}>Open Ledger</Link>
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

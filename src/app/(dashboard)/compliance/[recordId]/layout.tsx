@@ -1,4 +1,5 @@
 import React from "react";
+import { ComplianceRecordBranchGuard } from "@/features/compliance/components/compliance-record-branch-guard";
 import { ComplianceRecordShell } from "@/features/compliance/details/compliance-record-shell";
 
 export default async function ComplianceRecordLayout({
@@ -11,9 +12,11 @@ export default async function ComplianceRecordLayout({
   const { recordId } = await params;
 
   return (
-    <div className="space-y-5">
-      <ComplianceRecordShell recordId={recordId} />
-      {children}
-    </div>
+    <ComplianceRecordBranchGuard recordId={recordId}>
+      <div className="space-y-5">
+        <ComplianceRecordShell recordId={recordId} />
+        {children}
+      </div>
+    </ComplianceRecordBranchGuard>
   );
 }

@@ -6,7 +6,13 @@ import { IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { activeBranchName, activeBranchId, setActiveBranchId } = useBranch();
+  const {
+    activeBranchName,
+    activeBranchId,
+    canAccessAllBranches,
+    hasBranchAssignment,
+    setActiveBranchId,
+  } = useBranch();
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F1E9] text-[#252B35]">
@@ -30,18 +36,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               )}
             </div>
-            {activeBranchId !== "all" && (
+            {hasBranchAssignment && activeBranchId !== "all" && (
               <div className="flex items-center gap-2">
                 <span>
-                  Filtered by branch: <strong className="text-[#102541]">{activeBranchName}</strong>
+                  {canAccessAllBranches ? "Filtered by branch:" : "Assigned branch:"}{" "}
+                  <strong className="text-[#102541]">{activeBranchName}</strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveBranchId("all")}
-                  className="font-medium text-[#B8955C] hover:underline cursor-pointer"
-                >
-                  Show all
-                </button>
+                {canAccessAllBranches && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveBranchId("all")}
+                    className="font-medium text-[#B8955C] hover:underline cursor-pointer"
+                  >
+                    Show all
+                  </button>
+                )}
               </div>
             )}
           </div>

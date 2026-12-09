@@ -28,6 +28,7 @@ const STATUS_TONE_MAP: Record<string, Tone> = {
   // Warning / Pending
   "Expiring Soon": "warning",
   "Action Required": "warning",
+  "Awaiting Review": "warning",
   "Pending Renewal": "warning",
   "Pending Approval": "warning",
   Pending: "warning",

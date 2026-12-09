@@ -270,3 +270,5 @@ export const adminService = {
       ? mockAdapter.admin.updateSettings(patch)
       : apiRequest<SystemSettings>("/admin/settings", { method: "PATCH", body: patch }),
 };
+
+export { canonicalPropertiesService } from "./canonical-properties-service";

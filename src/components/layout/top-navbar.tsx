@@ -55,12 +55,21 @@ import type {
   UserRole,
 } from "@/types/entities";
 import { cn } from "@/lib/utils";
+import { getBranchDisplayName } from "@/lib/branch-display";
 
 export function TopNavbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, signOut, switchPreviewRole, isMockAuth } = useAuth();
-  const { branches, activeBranchId, activeBranchName, setActiveBranchId } = useBranch();
+  const {
+    accessibleBranches,
+    canAccessAllBranches,
+    hasBranchAssignment,
+    activeBranchId,
+    activeBranchName,
+    setActiveBranchId,
+    canAccessBranch,
+  } = useBranch();
   const { can } = usePermissions();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -93,17 +102,18 @@ export function TopNavbar() {
 
   useEffect(() => {
     if (!searchOpen) return;
+    const branchScope = hasBranchAssignment ? activeBranchId : "__none__";
     Promise.all([
-      propertiesService.list(),
-      tenantsService.list(),
-      landlordsService.list(),
-      maintenanceService.list(),
+      propertiesService.list(branchScope),
+      tenantsService.list(branchScope),
+      landlordsService.list(branchScope),
+      maintenanceService.list(branchScope),
     ])
       .then(([properties, tenants, landlords, jobs]) => {
         setSearchData({ properties, tenants, landlords, jobs });
       })
       .catch(() => {});
-  }, [searchOpen]);
+  }, [searchOpen, activeBranchId, hasBranchAssignment]);
 
   const visibleNavItems = useMemo(
     () => PRIMARY_NAV_ITEMS.filter((item) => can(item.permission)),
@@ -122,18 +132,22 @@ export function TopNavbar() {
     if (!q) return [];
     const results: { type: string; title: string; subtitle: string; href: string }[] = [];
 
-    for (const p of searchData.properties) {
-      if (
-        p.title.toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        p.postcode.toLowerCase().includes(q)
-      ) {
-        results.push({
-          type: "Property",
-          title: `${p.code} — ${p.title}`,
-          subtitle: `${p.type} · ${p.branchName}`,
-          href: `/properties/${p.id}`,
-        });
+    if (can("properties:view") && hasBranchAssignment) {
+      for (const p of searchData.properties) {
+        if (!canAccessBranch(p.branchId)) continue;
+        if (activeBranchId !== "all" && p.branchId !== activeBranchId) continue;
+        if (
+          p.title.toLowerCase().includes(q) ||
+          p.code.toLowerCase().includes(q) ||
+          p.postcode.toLowerCase().includes(q)
+        ) {
+          results.push({
+            type: "Property",
+            title: `${p.code} — ${p.title}`,
+            subtitle: `${p.type} · ${getBranchDisplayName(p.branchId, p.branchName)}`,
+            href: `/properties/${p.id}`,
+          });
+        }
       }
     }
     for (const t of searchData.tenants) {
@@ -174,7 +188,7 @@ export function TopNavbar() {
       }
     }
     return results.slice(0, 8);
-  }, [searchQuery, searchData]);
+  }, [searchQuery, searchData, can, canAccessBranch, hasBranchAssignment, activeBranchId]);
 
   const handleMarkAllRead = async () => {
     const updated = await notificationsService.markAllRead();
@@ -380,13 +394,15 @@ export function TopNavbar() {
 
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Branch Scope ({activeBranchName})</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => setActiveBranchId("all")}>
-                <Building2 className="h-3.5 w-3.5 text-[#8A8F98]" aria-hidden="true" />
-                <span className={activeBranchId === "all" ? "font-semibold text-[#0B1F3B]" : ""}>
-                  All Branches
-                </span>
-              </DropdownMenuItem>
-              {branches.map((branch) => (
+              {canAccessAllBranches && (
+                <DropdownMenuItem onClick={() => setActiveBranchId("all")}>
+                  <Building2 className="h-3.5 w-3.5 text-[#8A8F98]" aria-hidden="true" />
+                  <span className={activeBranchId === "all" ? "font-semibold text-[#0B1F3B]" : ""}>
+                    All Branches
+                  </span>
+                </DropdownMenuItem>
+              )}
+              {accessibleBranches.map((branch) => (
                 <DropdownMenuItem
                   key={branch.id}
                   onClick={() => setActiveBranchId(branch.id)}
@@ -397,10 +413,16 @@ export function TopNavbar() {
                       activeBranchId === branch.id ? "font-semibold text-[#0B1F3B]" : ""
                     }
                   >
-                    {branch.name}
+                    {getBranchDisplayName(branch.id, branch.name)}
                   </span>
                 </DropdownMenuItem>
               ))}
+              {!hasBranchAssignment && (
+                <DropdownMenuItem disabled>
+                  <Building2 className="h-3.5 w-3.5 text-[#8A8F98]" aria-hidden="true" />
+                  <span>No branch assigned</span>
+                </DropdownMenuItem>
+              )}
 
               {isMockAuth && (
                 <>

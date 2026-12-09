@@ -19,6 +19,7 @@ import {
   FilesModuleTabs,
   FilesPageHeader,
 } from "@/features/documents/components/files-module-shell";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import { useFilesNotifications } from "@/features/documents/context/files-notifications-context";
 import {
   DailyDigestToggle,
@@ -231,7 +232,17 @@ export function NotificationsView() {
                           className="h-4 w-4 shrink-0 text-[#667085]"
                           aria-hidden="true"
                         />
-                        {item.relatedPropertyHref ? (
+                        {item.relatedPropertyHref?.startsWith("/properties/") ? (
+                          <SafePropertyLink
+                            reference={{ propertyName: item.relatedLabel }}
+                            showUnlinkedBadge
+                            onClick={() => !item.read && markNotificationRead(item.id)}
+                            className="font-medium text-[#2563EB] underline underline-offset-2 hover:text-[#102541]"
+                            unresolvedClassName="font-medium text-[#252B35]"
+                          >
+                            {item.relatedLabel}
+                          </SafePropertyLink>
+                        ) : item.relatedPropertyHref ? (
                           <Link
                             href={item.relatedPropertyHref}
                             onClick={() => !item.read && markNotificationRead(item.id)}

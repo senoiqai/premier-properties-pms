@@ -42,6 +42,7 @@ import {
   type PreviewDocumentData,
 } from "@/features/properties/shared/document-preview-dialog";
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   AssigneeProfileCard,
   CostComparisonPanel,
@@ -755,12 +756,17 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
               <div className="flex items-center justify-between gap-4 py-2.5">
                 <dt className="font-medium text-[#1E242E]">Property</dt>
                 <dd className="text-right">
-                  <Link
-                    href={`/properties/${job.propertyId}`}
+                  <SafePropertyLink
+                    reference={{
+                      propertyName: job.propertyName,
+                      postcode: job.postcode,
+                    }}
+                    showUnlinkedBadge
                     className="font-medium text-[#102541] hover:underline"
+                    unresolvedClassName="justify-end font-medium text-[#252B35]"
                   >
                     {job.propertyName}
-                  </Link>
+                  </SafePropertyLink>
                 </dd>
               </div>
               <DetailRow label="Unit" value={job.unitName} />

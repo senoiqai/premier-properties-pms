@@ -6,6 +6,7 @@ import { ArrowRight, Bell, Building2, Home, Plus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { BranchScopeBar } from "@/components/shared/branch-scope-bar";
 import { ErrorState, LoadingSkeleton } from "@/components/shared/state-views";
 import { useBranch } from "@/hooks/use-branch";
 import { dashboardService } from "@/services/api";
@@ -28,12 +29,17 @@ const ALERT_TONE_STYLES: Record<AlertTone, string> = {
 };
 
 export function DashboardView() {
-  const { activeBranchId } = useBranch();
+  const { activeBranchId, hasBranchAssignment } = useBranch();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchSummary = () => {
+    if (!hasBranchAssignment) {
+      setSummary(null);
+      setLoading(false);
+      return;
+    }
     setError(null);
     dashboardService
       .getSummary(activeBranchId)
@@ -43,6 +49,7 @@ export function DashboardView() {
   };
 
   useEffect(() => {
+    if (!hasBranchAssignment) return;
     let active = true;
     dashboardService
       .getSummary(activeBranchId)
@@ -60,7 +67,7 @@ export function DashboardView() {
     return () => {
       active = false;
     };
-  }, [activeBranchId]);
+  }, [activeBranchId, hasBranchAssignment]);
 
   const alertRows: DashboardAlertRow[] = summary
     ? [
@@ -126,7 +133,17 @@ export function DashboardView() {
         </PermissionGate>
       </div>
 
-      {loading ? (
+      {/* Branch Selector below Welcome Header */}
+      <BranchScopeBar label="Branch View" />
+
+      {!hasBranchAssignment ? (
+        <Card className="p-8 text-center">
+          <h2 className="text-base font-semibold text-[#102541]">No Branch Assigned</h2>
+          <p className="mt-1.5 text-sm text-[#64748B]">
+            Your account does not have an assigned branch scope. Contact a Director to configure branch access.
+          </p>
+        </Card>
+      ) : loading ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card>
             <LoadingSkeleton rows={6} />

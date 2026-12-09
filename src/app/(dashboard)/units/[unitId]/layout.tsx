@@ -1,9 +1,5 @@
 import React from "react";
-import { UnitDetailsProvider } from "@/features/units/context/unit-details-context";
-import {
-  UnitDetailsHeader,
-  UnitDetailsTabs,
-} from "@/features/units/details/unit-details-shell";
+import { UnitRouteGate } from "@/features/units/details/unit-route-gate";
 
 export default async function UnitDetailsLayout({
   params,
@@ -14,13 +10,5 @@ export default async function UnitDetailsLayout({
 }) {
   const { unitId } = await params;
 
-  return (
-    <UnitDetailsProvider unitId={unitId}>
-      <div className="space-y-5">
-        <UnitDetailsHeader />
-        <UnitDetailsTabs unitId={unitId} />
-        {children}
-      </div>
-    </UnitDetailsProvider>
-  );
+  return <UnitRouteGate unitId={unitId}>{children}</UnitRouteGate>;
 }

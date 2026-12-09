@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import {
   INITIAL_FILES_RECORDS,
   INITIAL_KPI_BASELINE,
@@ -150,6 +150,7 @@ export function FilesNotificationsProvider({
   children: React.ReactNode;
 }) {
   const [files, setFiles] = useState<FileRepositoryRecord[]>(INITIAL_FILES_RECORDS);
+  const nextFileSeqRef = useRef<number>(27 + INITIAL_FILES_RECORDS.length);
   const [notifications, setNotifications] = useState<NotificationRecord[]>(
     INITIAL_NOTIFICATIONS_DATA
   );
@@ -216,7 +217,8 @@ export function FilesNotificationsProvider({
 
   const uploadFile = useCallback(
     (payload: UploadFilePayload): FileRepositoryRecord => {
-      const nextNum = 27 + files.length;
+      const nextNum = nextFileSeqRef.current;
+      nextFileSeqRef.current += 1;
       const id = `file-${String(nextNum).padStart(3, "0")}`;
       const record: FileRepositoryRecord = {
         id,
@@ -246,7 +248,7 @@ export function FilesNotificationsProvider({
       setFiles((prev) => [record, ...prev]);
       return record;
     },
-    [files.length]
+    []
   );
 
   const updateFileMetadata = useCallback(

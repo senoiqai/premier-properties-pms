@@ -1,0 +1,1679 @@
+import { apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import {
+  CANONICAL_PORTFOLIO_STORE,
+  deriveBuildingMetrics,
+  derivePropertyMetrics,
+  getBuildingGroupById,
+  getPropertiesByBuildingGroup,
+  getScopedRecordsForBuilding,
+  getScopedRecordsForProperty,
+  getSiblingProperties,
+  getUnresolvedManifestEntries,
+  MIGRATION_MANIFEST,
+  resolveCanonicalTarget,
+  resolveLegacyRouteTarget,
+  resolveLegacySource,
+  type BuildingScopedRecordBuckets,
+  type PropertyScopedRecordBuckets,
+  type ScopeFilterOptions,
+} from "@/services/migration";
+import {
+  derivePropertyPaymentSummary,
+  resolveUnitsRouteTarget,
+} from "@/services/migration/canonical-selectors";
+import type {
+  BuildingGroup,
+  CanonicalDocumentRecord,
+  CanonicalInspectionRecord,
+  CanonicalKeyRecord,
+  CanonicalLeaseRecord,
+  CanonicalMaintenancePhoto,
+  CanonicalMaintenanceRecord,
+  CanonicalPaymentRecord,
+  CanonicalPortfolioStore,
+  CanonicalTenancyTimelineEvent,
+  CanonicalTenantRecord,
+  DerivedBuildingMetrics,
+  DerivedPropertyMetrics,
+  DocumentFile,
+  LegacyRouteResolution,
+  MaintenanceJob,
+  MigrationManifest,
+  MigrationManifestEntry,
+  MigrationSourceDataset,
+  PropertyCategory,
+  PropertyImage,
+  PropertyPaymentSummary,
+  PropertyPortfolioTabStatus,
+  PropertyRentTermsMetadata,
+  RentableOccupancyStatus,
+  RentableProperty,
+  RentIncomeRecord,
+  SessionOperationResult,
+  Tenant,
+  UnitsRouteResolution,
+} from "@/types/entities";
+
+/**
+ * Adaptable frontend service boundary for the canonical Option A architecture.
+ *
+ * - Keeps all frontend components decoupled from raw mock data and future backend contracts.
+ * - Maintains a deep-cloned, temporary frontend session working store (`sessionStore`)
+ *   so interactive prototype actions never mutate `CANONICAL_PORTFOLIO_STORE` or
+ *   `MIGRATION_MANIFEST` (all 468 entries remain strictly immutable).
+ * - Exposes a lightweight subscription mechanism so Properties and Units & Occupancy
+ *   stay synchronized after any successful session mutation.
+ * - Backend endpoints/field shapes are NOT assumed; session changes are prototype-only.
+ */
+
+const delay = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const SUPPORTED_OCCUPANCY_STATUSES = new Set<RentableOccupancyStatus>([
+  "Occupied",
+  "Available",
+  "Reserved",
+  "Under Maintenance",
+  "On Hold",
+  "Unavailable",
+  "Incomplete",
+]);
+
+function createInitialSessionStore(): CanonicalPortfolioStore {
+  return {
+    buildingGroups: structuredClone(CANONICAL_PORTFOLIO_STORE.buildingGroups),
+    properties: structuredClone(CANONICAL_PORTFOLIO_STORE.properties),
+    tenants: structuredClone(CANONICAL_PORTFOLIO_STORE.tenants),
+    leases: structuredClone(CANONICAL_PORTFOLIO_STORE.leases),
+    payments: structuredClone(CANONICAL_PORTFOLIO_STORE.payments),
+    maintenanceJobs: structuredClone(CANONICAL_PORTFOLIO_STORE.maintenanceJobs),
+    inspections: structuredClone(CANONICAL_PORTFOLIO_STORE.inspections),
+    keys: structuredClone(CANONICAL_PORTFOLIO_STORE.keys),
+    complianceItems: structuredClone(CANONICAL_PORTFOLIO_STORE.complianceItems),
+    expenses: structuredClone(CANONICAL_PORTFOLIO_STORE.expenses),
+    documents: structuredClone(CANONICAL_PORTFOLIO_STORE.documents),
+    manifest: MIGRATION_MANIFEST,
+  };
+}
+
+let sessionStore: CanonicalPortfolioStore = createInitialSessionStore();
+let rentTermsByPropertyId: Record<string, PropertyRentTermsMetadata> = {};
+let timelineEventsByPropertyId: Record<string, CanonicalTenancyTimelineEvent[]> = {};
+let sessionVersion = 0;
+let sessionSeq = 1;
+const listeners = new Set<() => void>();
+
+function nextSessionId(prefix: string): string {
+  const id = `${prefix}-${Date.now()}-${sessionSeq}`;
+  sessionSeq += 1;
+  return id;
+}
+
+function notifySubscribers(): void {
+  sessionVersion += 1;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function appendTimelineEvent(
+  propertyId: string,
+  title: string,
+  description: string,
+  dateIso?: string
+): CanonicalTenancyTimelineEvent {
+  const dateStr =
+    dateIso ??
+    new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date());
+  const id = nextSessionId("utl-sess");
+  const event: CanonicalTenancyTimelineEvent = {
+    id,
+    propertyId,
+    date: dateStr,
+    title,
+    description,
+    provenance: "session_preview",
+    sourceDataset: "FRONTEND_SESSION",
+    originalRecordId: id,
+  };
+  const existing = timelineEventsByPropertyId[propertyId] ?? [];
+  timelineEventsByPropertyId = {
+    ...timelineEventsByPropertyId,
+    [propertyId]: [event, ...existing],
+  };
+  return event;
+}
+
+function filterByBranch<T extends { branchId: string }>(items: T[], branchId?: string): T[] {
+  if (branchId === undefined || branchId === "all") return [...items];
+  const normalized = branchId.trim();
+  if (!normalized || normalized === "__none__") return [];
+  return items.filter((item) => item.branchId === normalized || item.branchId === "all");
+}
+
+function generateNextPropertyCode(
+  buildingGroupId?: string | null,
+  category?: PropertyCategory
+): { code: string; linkedKeyTag: string } {
+  const existingCodes = new Set(sessionStore.properties.map((p) => p.code));
+
+  if (buildingGroupId) {
+    const bg = sessionStore.buildingGroups.find((b) => b.id === buildingGroupId);
+    const siblings = sessionStore.properties.filter((p) => p.buildingGroupId === buildingGroupId);
+    const existingSiblingPrefix = siblings
+      .map((s) => (s.code.includes("-") ? s.code.split("-")[0] : null))
+      .find((p): p is string => Boolean(p));
+    const prefix = existingSiblingPrefix ?? (bg?.code ? bg.code.replace(/^B/, "P") : "P099");
+    const unitLetter = category === "HMO Room" ? "R" : "U";
+    let seq = siblings.length + 1;
+    let candidate = `${prefix}-${unitLetter}${seq}`;
+    while (existingCodes.has(candidate)) {
+      seq += 1;
+      candidate = `${prefix}-${unitLetter}${seq}`;
+    }
+    return { code: candidate, linkedKeyTag: `KEY-${candidate}-M` };
+  }
+
+  let seq = 17;
+  let candidate = `P${String(seq).padStart(3, "0")}`;
+  while (existingCodes.has(candidate)) {
+    seq += 1;
+    candidate = `P${String(seq).padStart(3, "0")}`;
+  }
+  return { code: candidate, linkedKeyTag: `KEY-${candidate}-M` };
+}
+
+export interface InitialDocumentAttachmentInput {
+  name: string;
+  category: DocumentFile["category"];
+  fileSize: string;
+  fileType: DocumentFile["fileType"];
+}
+
+export interface CreateCanonicalPropertyInput {
+  unitLabel?: string | null;
+  addressLine1: string;
+  city: string;
+  postcode: string;
+  uprn?: string | null;
+  propertyCategory: PropertyCategory;
+  branchId: string;
+  branchName: string;
+  buildingGroupId?: string | null;
+  floor?: string | null;
+  roomLayout?: string | null;
+  bedrooms?: number | null;
+  bathrooms?: number | null;
+  area?: string | null;
+  targetRent?: number | null;
+  landlordId?: string | null;
+  landlordName?: string | null;
+  note?: string | null;
+  portfolioStatus?: PropertyPortfolioTabStatus;
+  occupancyStatus?: RentableOccupancyStatus;
+  initialDocuments?: InitialDocumentAttachmentInput[];
+}
+
+export interface UpdateCanonicalPropertyPatch {
+  unitLabel?: string | null;
+  addressLine1?: string;
+  city?: string;
+  postcode?: string;
+  uprn?: string | null;
+  floor?: string | null;
+  roomLayout?: string | null;
+  bedrooms?: number | null;
+  bathrooms?: number | null;
+  area?: string | null;
+  targetRent?: number | null;
+  note?: string | null;
+  portfolioStatus?: PropertyPortfolioTabStatus;
+  occupancyStatus?: RentableOccupancyStatus;
+  images?: PropertyImage[];
+}
+
+export interface AddCanonicalDocumentInput {
+  name: string;
+  category: DocumentFile["category"];
+  fileSize: string;
+  fileType: DocumentFile["fileType"];
+  uploadedBy?: string;
+  expiryDate?: string | null;
+}
+
+export interface AddCanonicalInspectionInput {
+  type: string;
+  inspectorName: string;
+  scheduledDate: string;
+  summary: string;
+}
+
+export interface SignOutCanonicalKeyInput {
+  holderName: string;
+  holderRole: string;
+  dueBackAt: string;
+}
+
+export interface AssignTenantToPropertyInput {
+  tenantName: string;
+  tenantType: Tenant["type"];
+  councilName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  monthlyRent: number;
+  depositAmount?: number;
+  startDate?: string;
+  endDate?: string;
+  paymentFrequency?: "Monthly" | "Weekly" | "Quarterly";
+  placementSource?: string | null;
+  noticePeriod?: string | null;
+  responsibleParty?: string | null;
+  /** Must be explicitly true when ending an existing active source tenancy. */
+  endPreviousActiveTenancy?: boolean;
+  /** Must be explicitly true when acting on a contradictory source record (e.g. unit-2). */
+  acknowledgeContradiction?: boolean;
+}
+
+export interface EndPropertyTenancyInput {
+  endDate?: string;
+  reason?: string;
+}
+
+export interface MarkPropertyVoidInput {
+  acknowledgeContradiction?: boolean;
+  reason?: string;
+}
+
+export interface UpdatePropertyStatusOptions {
+  acknowledgeContradiction?: boolean;
+}
+
+export interface UpdatePropertyTenancyPatch {
+  name?: string;
+  type?: Tenant["type"];
+  councilName?: string | null;
+  monthlyRent?: number;
+  moveInDate?: string | null;
+  leaseEndDate?: string | null;
+  status?: CanonicalTenantRecord["status"];
+  depositAmount?: number;
+  paymentFrequency?: "Monthly" | "Weekly" | "Quarterly";
+  placementSource?: string | null;
+  noticePeriod?: string | null;
+  responsibleParty?: string | null;
+  leaseNumber?: string;
+}
+
+export interface AddPropertyPaymentInput {
+  dueDate: string;
+  paidDate?: string | null;
+  period?: string | null;
+  amountDue: number;
+  amountPaid?: number;
+  paymentType?: "Rent" | "Deposit" | "Adjustment";
+  paymentMethod?: RentIncomeRecord["paymentMethod"] | null;
+  status: CanonicalPaymentRecord["status"];
+  invoiceNumber?: string;
+  tenantName?: string | null;
+  payerType?: CanonicalPaymentRecord["payerType"];
+  isUpcomingSchedule?: boolean;
+}
+
+export interface AddPropertyMaintenanceJobInput {
+  title: string;
+  description: string;
+  category?: MaintenanceJob["category"];
+  priority: MaintenanceJob["priority"];
+  assignedTo?: string | null;
+  status?: CanonicalMaintenanceRecord["status"];
+  estimatedCost?: number;
+  reportedDate?: string;
+  scheduledDate?: string | null;
+  reportedBy?: string | null;
+  photos?: CanonicalMaintenancePhoto[];
+}
+
+export interface UpdatePropertyMaintenanceJobPatch {
+  title?: string;
+  description?: string;
+  category?: MaintenanceJob["category"];
+  priority?: MaintenanceJob["priority"];
+  contractorName?: string | null;
+  status?: CanonicalMaintenanceRecord["status"];
+  estimatedCost?: number;
+  reportedDate?: string;
+  scheduledDate?: string | null;
+  photos?: CanonicalMaintenancePhoto[];
+}
+
+export interface UpdatePropertyRentTermsPatch {
+  targetRent?: number | null;
+  paymentFrequency?: "Monthly" | "Weekly" | "Quarterly";
+  rentReviewDate?: string | null;
+  lastRentChange?: string | null;
+  rentIncreaseNext?: string | null;
+}
+
+export const canonicalPropertiesService = {
+  // ---------------------------------------------------------------------------
+  // SUBSCRIPTION & SESSION VERSIONING (STAGE C1)
+  // ---------------------------------------------------------------------------
+
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+
+  getSessionVersionSync(): number {
+    return sessionVersion;
+  },
+
+  // ---------------------------------------------------------------------------
+  // QUERIES & READ SELECTORS
+  // ---------------------------------------------------------------------------
+
+  async listProperties(branchId?: string): Promise<RentableProperty[]> {
+    if (!IS_MOCK_MODE) {
+      return apiRequest<RentableProperty[]>("/properties", { params: { branchId } });
+    }
+    await delay();
+    return filterByBranch(sessionStore.properties, branchId);
+  },
+
+  async getPropertyById(propertyId: string): Promise<RentableProperty | null> {
+    if (!IS_MOCK_MODE) {
+      return apiRequest<RentableProperty>(`/properties/${propertyId}`);
+    }
+    await delay(40);
+    return sessionStore.properties.find((p) => p.id === propertyId) ?? null;
+  },
+
+  async listBuildingGroups(branchId?: string): Promise<BuildingGroup[]> {
+    if (!IS_MOCK_MODE) {
+      return apiRequest<BuildingGroup[]>("/building-groups", { params: { branchId } });
+    }
+    await delay();
+    return filterByBranch(sessionStore.buildingGroups, branchId);
+  },
+
+  async getBuildingGroupById(buildingGroupId: string): Promise<BuildingGroup | null> {
+    if (!IS_MOCK_MODE) {
+      return apiRequest<BuildingGroup>(`/building-groups/${buildingGroupId}`);
+    }
+    await delay(40);
+    return getBuildingGroupById(sessionStore, buildingGroupId);
+  },
+
+  previewNextPropertyCodeSync(
+    buildingGroupId?: string | null,
+    category?: PropertyCategory
+  ): { code: string; linkedKeyTag: string } {
+    return generateNextPropertyCode(buildingGroupId, category);
+  },
+
+  // ---------------------------------------------------------------------------
+  // PHASE B PROPERTY MUTATIONS (NOW IMMUTABLE + SUBSCRIBER-NOTIFYING)
+  // ---------------------------------------------------------------------------
+
+  async createProperty(input: CreateCanonicalPropertyInput): Promise<{
+    property: RentableProperty;
+    createdKey: CanonicalKeyRecord;
+    createdDocuments: CanonicalDocumentRecord[];
+  }> {
+    await delay(120);
+    const today = new Date().toISOString().slice(0, 10);
+    const { code, linkedKeyTag } = generateNextPropertyCode(
+      input.buildingGroupId,
+      input.propertyCategory
+    );
+    const id = nextSessionId("prop-new");
+    const cleanPostcode = input.postcode.trim().toUpperCase();
+    const cleanAddress = input.addressLine1.trim();
+    const cleanUnitLabel = input.unitLabel?.trim() || null;
+    const baseAddressTitle = `${cleanAddress}, ${input.city.trim()} ${cleanPostcode}`;
+    const title = cleanUnitLabel ? `${cleanUnitLabel}, ${baseAddressTitle}` : baseAddressTitle;
+
+    const createdProperty: RentableProperty = {
+      id,
+      code,
+      title,
+      address: {
+        unitLabel: cleanUnitLabel,
+        buildingName: null,
+        addressLine1: cleanAddress,
+        city: input.city.trim(),
+        postcode: cleanPostcode,
+        uprn: input.uprn?.trim() || null,
+      },
+      propertyCategory: input.propertyCategory,
+      branchId: input.branchId,
+      branchName: input.branchName,
+      portfolioStatus: input.portfolioStatus ?? "Active",
+      occupancyStatus:
+        input.portfolioStatus === "Incomplete"
+          ? "Incomplete"
+          : input.occupancyStatus ?? "Available",
+      createdAt: today,
+      updatedAt: today,
+      propertyIdNumber: null,
+      buildingGroupId: input.buildingGroupId || null,
+      floor: input.floor?.trim() || null,
+      roomLayout: input.roomLayout?.trim() || null,
+      bedrooms: input.bedrooms ?? null,
+      bathrooms: input.bathrooms ?? null,
+      floorAreaSqm: null,
+      commercialUseClass: null,
+      area: input.area?.trim() || null,
+      note: input.note?.trim() || null,
+      targetRent: input.targetRent ?? null,
+      depositAmount: null,
+      vacantSinceDate: today,
+      landlordId: input.landlordId || null,
+      landlordName: input.landlordName || null,
+      heroImage: null,
+      images: [],
+      provenance: "session_preview",
+      reviewStatus: "verified",
+      unresolvedIssues: [],
+      legacyRefs: {
+        sourceDataset: "FRONTEND_SESSION",
+        originalRecordId: id,
+        legacyPropertyId: null,
+        legacyPropertyIdNumber: null,
+        legacyUnitId: null,
+        legacyUnitCode: null,
+        manifestId: `session-${id}`,
+      },
+    };
+
+    const createdKey: CanonicalKeyRecord = {
+      id: `key-${code.toLowerCase()}`,
+      keyTag: linkedKeyTag,
+      branchId: createdProperty.branchId,
+      branchName: createdProperty.branchName,
+      keyType: "Master Set",
+      holderName: null,
+      holderRole: null,
+      signedOutAt: null,
+      dueBackAt: null,
+      status: "In Office",
+      notes: `Auto-generated key linked to property code ${code}.`,
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: createdProperty.id,
+      buildingGroupId: createdProperty.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: `key-${id}`,
+      legacyPropertyId: null,
+      legacyUnitId: null,
+      legacyUnitCode: null,
+      scopeNote: "Temporary browser-session property key linked to newly created session property.",
+      unresolvedIssues: [],
+      manifestId: `session-key-${id}`,
+    };
+
+    const createdDocuments: CanonicalDocumentRecord[] = (input.initialDocuments ?? []).map(
+      (doc, idx) => {
+        const docId = nextSessionId("doc-new");
+        return {
+          id: docId,
+          name: doc.name,
+          category: doc.category,
+          entityType: "Property",
+          entityReference: `${code} — ${title}`,
+          branchId: createdProperty.branchId,
+          uploadedBy: "Current User",
+          uploadedAt: today,
+          expiryDate: null,
+          fileSize: doc.fileSize,
+          fileType: doc.fileType,
+          scope: "property",
+          scopeConfirmationStatus: "confirmed",
+          propertyId: createdProperty.id,
+          buildingGroupId: createdProperty.buildingGroupId ?? null,
+          provenance: "session_preview",
+          sourceDataset: "FRONTEND_SESSION",
+          originalRecordId: `doc-${id}-${idx}`,
+          legacyPropertyId: null,
+          legacyUnitId: null,
+          legacyUnitCode: null,
+          scopeNote: "Temporary browser-session document attached during property creation.",
+          unresolvedIssues: [],
+          manifestId: `session-doc-${id}-${idx}`,
+        };
+      }
+    );
+
+    sessionStore = {
+      ...sessionStore,
+      properties: [createdProperty, ...sessionStore.properties],
+      keys: [createdKey, ...sessionStore.keys],
+      documents:
+        createdDocuments.length > 0
+          ? [...createdDocuments, ...sessionStore.documents]
+          : sessionStore.documents,
+    };
+    notifySubscribers();
+
+    return { property: createdProperty, createdKey, createdDocuments };
+  },
+
+  async updateProperty(
+    propertyId: string,
+    patch: UpdateCanonicalPropertyPatch
+  ): Promise<RentableProperty> {
+    await delay(100);
+    const today = new Date().toISOString().slice(0, 10);
+    let updated: RentableProperty | null = null;
+
+    const nextProperties = sessionStore.properties.map((p) => {
+      if (p.id !== propertyId) return p;
+      const nextAddressLine1 = patch.addressLine1 ?? p.address.addressLine1;
+      const nextCity = patch.city ?? p.address.city;
+      const nextPostcode = (patch.postcode ?? p.address.postcode).toUpperCase();
+      const nextUnitLabel =
+        patch.unitLabel !== undefined ? patch.unitLabel : p.address.unitLabel;
+      const baseTitle = `${nextAddressLine1}, ${nextCity} ${nextPostcode}`;
+      const nextTitle = nextUnitLabel ? `${nextUnitLabel}, ${baseTitle}` : baseTitle;
+
+      updated = {
+        ...p,
+        title: nextTitle,
+        address: {
+          ...p.address,
+          unitLabel: nextUnitLabel,
+          addressLine1: nextAddressLine1,
+          city: nextCity,
+          postcode: nextPostcode,
+          uprn: patch.uprn !== undefined ? patch.uprn : p.address.uprn,
+        },
+        floor: patch.floor !== undefined ? patch.floor : p.floor,
+        roomLayout: patch.roomLayout !== undefined ? patch.roomLayout : p.roomLayout,
+        bedrooms: patch.bedrooms !== undefined ? patch.bedrooms : p.bedrooms,
+        bathrooms: patch.bathrooms !== undefined ? patch.bathrooms : p.bathrooms,
+        area: patch.area !== undefined ? patch.area : p.area,
+        targetRent: patch.targetRent !== undefined ? patch.targetRent : p.targetRent,
+        note: patch.note !== undefined ? patch.note : p.note,
+        portfolioStatus: patch.portfolioStatus ?? p.portfolioStatus,
+        occupancyStatus: patch.occupancyStatus ?? p.occupancyStatus,
+        images: patch.images ?? p.images,
+        updatedAt: today,
+      };
+      return updated;
+    });
+
+    if (!updated) {
+      throw new Error("Property not found");
+    }
+
+    sessionStore = { ...sessionStore, properties: nextProperties };
+    notifySubscribers();
+    return updated;
+  },
+
+  async addPropertyDocument(
+    propertyId: string,
+    input: AddCanonicalDocumentInput
+  ): Promise<CanonicalDocumentRecord> {
+    await delay(80);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) throw new Error("Property not found");
+    const today = new Date().toISOString().slice(0, 10);
+    const id = nextSessionId("doc-prop");
+    const created: CanonicalDocumentRecord = {
+      id,
+      name: input.name,
+      category: input.category,
+      entityType: "Property",
+      entityReference: `${prop.code} — ${prop.title}`,
+      branchId: prop.branchId,
+      uploadedBy: input.uploadedBy ?? "Current User",
+      uploadedAt: today,
+      expiryDate: input.expiryDate ?? null,
+      fileSize: input.fileSize,
+      fileType: input.fileType,
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: id,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: "Temporary browser-session document (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${id}`,
+    };
+    sessionStore = {
+      ...sessionStore,
+      documents: [created, ...sessionStore.documents],
+    };
+    notifySubscribers();
+    return created;
+  },
+
+  async addPropertyInspection(
+    propertyId: string,
+    input: AddCanonicalInspectionInput
+  ): Promise<CanonicalInspectionRecord> {
+    await delay(80);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) throw new Error("Property not found");
+    const id = nextSessionId("ins-prop");
+    const created: CanonicalInspectionRecord = {
+      id,
+      reference: `INS-${901 + sessionStore.inspections.length}`,
+      type: input.type,
+      branchId: prop.branchId,
+      branchName: prop.branchName,
+      inspectorName: input.inspectorName,
+      scheduledDate: input.scheduledDate,
+      completedDate: null,
+      status: "Scheduled",
+      findingsCount: 0,
+      summary: input.summary || `Scheduled for ${prop.code}`,
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: id,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: "Temporary browser-session inspection (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${id}`,
+    };
+    sessionStore = {
+      ...sessionStore,
+      inspections: [created, ...sessionStore.inspections],
+    };
+    notifySubscribers();
+    return created;
+  },
+
+  async signOutPropertyKey(
+    propertyId: string,
+    input: SignOutCanonicalKeyInput
+  ): Promise<CanonicalKeyRecord> {
+    await delay(80);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) throw new Error("Property not found");
+
+    const existingInOffice = sessionStore.keys.find(
+      (k) =>
+        k.propertyId === propertyId &&
+        k.scope === "property" &&
+        k.provenance !== "helper_generated_demo" &&
+        k.status === "In Office"
+    );
+    if (existingInOffice) {
+      let updated: CanonicalKeyRecord | null = null;
+      const nextKeys = sessionStore.keys.map((k) => {
+        if (k.id !== existingInOffice.id) return k;
+        updated = {
+          ...k,
+          holderName: input.holderName,
+          holderRole: input.holderRole,
+          signedOutAt: new Date().toISOString(),
+          dueBackAt: input.dueBackAt,
+          status: "Signed Out",
+        };
+        return updated;
+      });
+      if (updated) {
+        sessionStore = { ...sessionStore, keys: nextKeys };
+        notifySubscribers();
+        return updated;
+      }
+    }
+
+    const existingCount = sessionStore.keys.filter((k) => k.propertyId === propertyId).length;
+    const id = nextSessionId("key-prop");
+    const created: CanonicalKeyRecord = {
+      id,
+      keyTag: `KEY-${prop.code}-${existingCount + 1}`,
+      branchId: prop.branchId,
+      branchName: prop.branchName,
+      keyType: "Spare Set",
+      holderName: input.holderName,
+      holderRole: input.holderRole,
+      signedOutAt: new Date().toISOString(),
+      dueBackAt: input.dueBackAt,
+      status: "Signed Out",
+      notes: `Linked to property code ${prop.code}.`,
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: id,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: "Temporary browser-session key sign-out (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${id}`,
+    };
+    sessionStore = { ...sessionStore, keys: [created, ...sessionStore.keys] };
+    notifySubscribers();
+    return created;
+  },
+
+  // ---------------------------------------------------------------------------
+  // STAGE C1 OPERATIONAL SESSION MUTATIONS (UNITS & OCCUPANCY FOUNDATION)
+  // ---------------------------------------------------------------------------
+
+  async assignTenantToProperty(
+    propertyId: string,
+    input: AssignTenantToPropertyInput
+  ): Promise<
+    SessionOperationResult<{
+      property: RentableProperty;
+      tenant: CanonicalTenantRecord;
+      lease: CanonicalLeaseRecord | null;
+      endedPreviousTenancyIds: string[];
+    }>
+  > {
+    await delay(60);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found in the canonical store.`,
+      };
+    }
+
+    const cleanName = input.tenantName.trim();
+    if (cleanName.length < 2 || !Number.isFinite(input.monthlyRent) || input.monthlyRent <= 0) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Valid tenant name (at least 2 characters) and positive monthly rent are required.",
+      };
+    }
+
+    if (
+      prop.reviewStatus === "contradictory_requires_review" &&
+      !input.acknowledgeContradiction
+    ) {
+      return {
+        ok: false,
+        code: "CONFLICT_REQUIRES_CONFIRMATION",
+        error: `Property '${prop.code}' has a contradictory source record that requires explicit acknowledgement before assigning a tenant.`,
+      };
+    }
+
+    // Identify existing active non-demo source tenancies on this property
+    const activeSourceTenants = sessionStore.tenants.filter(
+      (t) =>
+        t.propertyId === propertyId &&
+        t.scope === "property" &&
+        t.provenance !== "helper_generated_demo" &&
+        (t.status === "Active" || t.status === "Arrears" || t.status === "Notice Given")
+    );
+
+    if (activeSourceTenants.length > 0 && !input.endPreviousActiveTenancy) {
+      return {
+        ok: false,
+        code: "CONFLICT_REQUIRES_CONFIRMATION",
+        error: `Property '${prop.code}' already has an active source tenancy (${activeSourceTenants[0].name}). Explicitly confirm ending the previous tenancy before assigning a new tenant.`,
+      };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const activeTenantIdSet = new Set(activeSourceTenants.map((t) => t.id));
+    const endedPreviousTenancyIds = activeSourceTenants.map((t) => t.id);
+
+    // Immutably mark prior active source tenants as Ended (preserving full history; demo untouched)
+    const updatedTenants = sessionStore.tenants.map((t) =>
+      activeTenantIdSet.has(t.id)
+        ? { ...t, status: "Ended" as const, leaseEndDate: t.leaseEndDate ?? today }
+        : t
+    );
+
+    // Immutably mark prior active non-demo leases for this property as Ended
+    const updatedLeases = sessionStore.leases.map((l) =>
+      l.propertyId === propertyId &&
+      l.provenance !== "helper_generated_demo" &&
+      (l.status === "Active" || l.status === "Expiring Soon" || l.status === "Pending Renewal")
+        ? { ...l, status: "Ended" as const }
+        : l
+    );
+
+    const newTenantId = nextSessionId("ten-sess");
+    const newTenant: CanonicalTenantRecord = {
+      id: newTenantId,
+      code: `T-S${String(sessionSeq).padStart(3, "0")}`,
+      name: cleanName,
+      type: input.tenantType,
+      councilName:
+        input.tenantType === "Council / Housing"
+          ? input.councilName?.trim() || "Local Housing Authority"
+          : null,
+      email: input.email?.trim() || null,
+      phone: input.phone?.trim() || null,
+      branchId: prop.branchId,
+      branchName: prop.branchName,
+      moveInDate: input.startDate ?? today,
+      leaseEndDate: input.endDate ?? null,
+      monthlyRent: input.monthlyRent,
+      balance: 0,
+      status: "Active",
+      sourceRecordKind: "core_tenant",
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: newTenantId,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: "Temporary browser-session tenancy (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${newTenantId}`,
+    };
+
+    let createdLease: CanonicalLeaseRecord | null = null;
+    if (input.startDate && input.endDate) {
+      const newLeaseId = nextSessionId("ls-sess");
+      createdLease = {
+        id: newLeaseId,
+        leaseNumber: `LSE-S-${String(sessionSeq).padStart(4, "0")}`,
+        tenantId: newTenant.id,
+        tenantName: cleanName,
+        landlordName: prop.landlordName ?? null,
+        branchId: prop.branchId,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        monthlyRent: input.monthlyRent,
+        depositAmount: input.depositAmount ?? input.monthlyRent,
+        depositScheme: null,
+        status: "Active",
+        placementSource: input.placementSource ?? null,
+        noticePeriod: input.noticePeriod ?? "2 Months",
+        responsibleParty:
+          input.responsibleParty ??
+          (input.tenantType === "Council / Housing" ? "Council Authority" : "Tenant"),
+        paymentFrequency: input.paymentFrequency ?? "Monthly",
+        scope: "property",
+        scopeConfirmationStatus: "confirmed",
+        propertyId: prop.id,
+        buildingGroupId: prop.buildingGroupId ?? null,
+        provenance: "session_preview",
+        sourceDataset: "FRONTEND_SESSION",
+        originalRecordId: newLeaseId,
+        legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+        legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+        legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+        scopeNote: "Temporary browser-session lease (not persisted).",
+        unresolvedIssues: [],
+        manifestId: `session-${newLeaseId}`,
+      };
+    }
+
+    let updatedProperty: RentableProperty = prop;
+    const nextProperties = sessionStore.properties.map((p) => {
+      if (p.id !== propertyId) return p;
+      updatedProperty = {
+        ...p,
+        occupancyStatus: "Occupied",
+        vacantSinceDate: null,
+        updatedAt: today,
+      };
+      return updatedProperty;
+    });
+
+    sessionStore = {
+      ...sessionStore,
+      properties: nextProperties,
+      tenants: [newTenant, ...updatedTenants],
+      leases: createdLease ? [createdLease, ...updatedLeases] : updatedLeases,
+    };
+
+    appendTimelineEvent(
+      propertyId,
+      "Tenant Assigned",
+      `Assigned ${cleanName} (${input.tenantType}) at £${input.monthlyRent}/mo (session preview).`
+    );
+    notifySubscribers();
+
+    return {
+      ok: true,
+      data: {
+        property: updatedProperty,
+        tenant: newTenant,
+        lease: createdLease,
+        endedPreviousTenancyIds,
+      },
+    };
+  },
+
+  async endPropertyTenancy(
+    propertyId: string,
+    tenancyId: string,
+    input?: EndPropertyTenancyInput
+  ): Promise<SessionOperationResult<{ tenant: CanonicalTenantRecord }>> {
+    await delay(50);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    const target = sessionStore.tenants.find(
+      (t) => t.id === tenancyId && t.propertyId === propertyId
+    );
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Tenancy '${tenancyId}' was not found on property '${propertyId}'.`,
+      };
+    }
+
+    if (target.provenance === "helper_generated_demo") {
+      return {
+        ok: false,
+        code: "DEMO_RECORD_IMMUTABLE",
+        error: `Tenancy '${tenancyId}' is a helper-generated demo fixture and cannot be mutated.`,
+      };
+    }
+
+    const today = input?.endDate ?? new Date().toISOString().slice(0, 10);
+    let updatedTenant: CanonicalTenantRecord = target;
+    const nextTenants = sessionStore.tenants.map((t) => {
+      if (t.id !== tenancyId) return t;
+      updatedTenant = {
+        ...t,
+        status: "Ended",
+        leaseEndDate: today,
+      };
+      return updatedTenant;
+    });
+
+    const nextLeases = sessionStore.leases.map((l) =>
+      l.propertyId === propertyId &&
+      l.tenantId === tenancyId &&
+      l.provenance !== "helper_generated_demo"
+        ? { ...l, status: "Ended" as const, endDate: today }
+        : l
+    );
+
+    sessionStore = {
+      ...sessionStore,
+      tenants: nextTenants,
+      leases: nextLeases,
+    };
+
+    appendTimelineEvent(
+      propertyId,
+      "Tenancy Ended",
+      `Ended tenancy for ${target.name} (${target.id})${input?.reason ? ` — ${input.reason}` : ""}.`
+    );
+    notifySubscribers();
+
+    return { ok: true, data: { tenant: updatedTenant } };
+  },
+
+  async markPropertyVoid(
+    propertyId: string,
+    input?: MarkPropertyVoidInput
+  ): Promise<
+    SessionOperationResult<{
+      property: RentableProperty;
+      endedTenancyIds: string[];
+    }>
+  > {
+    await delay(60);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    if (
+      prop.reviewStatus === "contradictory_requires_review" &&
+      !input?.acknowledgeContradiction
+    ) {
+      return {
+        ok: false,
+        code: "CONFLICT_REQUIRES_CONFIRMATION",
+        error: `Property '${prop.code}' has a contradictory source record that requires explicit acknowledgement before marking void.`,
+      };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const endedTenancyIds: string[] = [];
+
+    const nextTenants = sessionStore.tenants.map((t) => {
+      if (
+        t.propertyId === propertyId &&
+        t.scope === "property" &&
+        t.provenance !== "helper_generated_demo" &&
+        (t.status === "Active" || t.status === "Arrears" || t.status === "Notice Given")
+      ) {
+        endedTenancyIds.push(t.id);
+        return { ...t, status: "Ended" as const, leaseEndDate: t.leaseEndDate ?? today };
+      }
+      return t;
+    });
+
+    const nextLeases = sessionStore.leases.map((l) =>
+      l.propertyId === propertyId &&
+      l.provenance !== "helper_generated_demo" &&
+      (l.status === "Active" || l.status === "Expiring Soon" || l.status === "Pending Renewal")
+        ? { ...l, status: "Ended" as const }
+        : l
+    );
+
+    let updatedProperty: RentableProperty = prop;
+    const nextProperties = sessionStore.properties.map((p) => {
+      if (p.id !== propertyId) return p;
+      updatedProperty = {
+        ...p,
+        occupancyStatus: "Available",
+        vacantSinceDate: today,
+        updatedAt: today,
+      };
+      return updatedProperty;
+    });
+
+    sessionStore = {
+      ...sessionStore,
+      properties: nextProperties,
+      tenants: nextTenants,
+      leases: nextLeases,
+    };
+
+    appendTimelineEvent(
+      propertyId,
+      "Marked Void / Available",
+      `Property ${prop.code} marked Available / Void${
+        endedTenancyIds.length > 0
+          ? ` (${endedTenancyIds.length} active tenancy ended and preserved in history)`
+          : ""
+      }.`
+    );
+    notifySubscribers();
+
+    return { ok: true, data: { property: updatedProperty, endedTenancyIds } };
+  },
+
+  async updatePropertyStatus(
+    propertyId: string,
+    status: RentableOccupancyStatus,
+    options?: UpdatePropertyStatusOptions
+  ): Promise<SessionOperationResult<{ property: RentableProperty }>> {
+    await delay(50);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    if (!SUPPORTED_OCCUPANCY_STATUSES.has(status)) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: `Unsupported occupancy status '${String(status)}'.`,
+      };
+    }
+
+    if (
+      prop.reviewStatus === "contradictory_requires_review" &&
+      !options?.acknowledgeContradiction
+    ) {
+      return {
+        ok: false,
+        code: "CONFLICT_REQUIRES_CONFIRMATION",
+        error: `Property '${prop.code}' has a contradictory source record that requires explicit acknowledgement before changing status.`,
+      };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    let updatedProperty: RentableProperty = prop;
+    const nextProperties = sessionStore.properties.map((p) => {
+      if (p.id !== propertyId) return p;
+      updatedProperty = {
+        ...p,
+        occupancyStatus: status,
+        vacantSinceDate:
+          status === "Occupied" ? null : p.vacantSinceDate ?? today,
+        updatedAt: today,
+      };
+      return updatedProperty;
+    });
+
+    sessionStore = { ...sessionStore, properties: nextProperties };
+    notifySubscribers();
+
+    return { ok: true, data: { property: updatedProperty } };
+  },
+
+  async updatePropertyTenancy(
+    propertyId: string,
+    tenancyId: string,
+    patch: UpdatePropertyTenancyPatch
+  ): Promise<
+    SessionOperationResult<{
+      tenant: CanonicalTenantRecord;
+      lease: CanonicalLeaseRecord | null;
+    }>
+  > {
+    await delay(60);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    const target = sessionStore.tenants.find(
+      (t) => t.id === tenancyId && t.propertyId === propertyId
+    );
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Tenancy '${tenancyId}' was not found on property '${propertyId}'.`,
+      };
+    }
+
+    if (target.provenance === "helper_generated_demo") {
+      return {
+        ok: false,
+        code: "DEMO_RECORD_IMMUTABLE",
+        error: `Tenancy '${tenancyId}' is a helper-generated demo fixture and cannot be modified.`,
+      };
+    }
+
+    if (patch.name !== undefined && patch.name.trim().length < 2) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Tenant name must be at least 2 characters.",
+      };
+    }
+    if (patch.monthlyRent !== undefined && (!Number.isFinite(patch.monthlyRent) || patch.monthlyRent <= 0)) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Monthly rent must be a positive number.",
+      };
+    }
+
+    let updatedTenant: CanonicalTenantRecord = target;
+    const nextTenants = sessionStore.tenants.map((t) => {
+      if (t.id !== tenancyId) return t;
+      updatedTenant = {
+        ...t,
+        name: patch.name !== undefined ? patch.name.trim() : t.name,
+        type: patch.type ?? t.type,
+        councilName: patch.councilName !== undefined ? patch.councilName : t.councilName,
+        monthlyRent: patch.monthlyRent !== undefined ? patch.monthlyRent : t.monthlyRent,
+        moveInDate: patch.moveInDate !== undefined ? patch.moveInDate : t.moveInDate,
+        leaseEndDate: patch.leaseEndDate !== undefined ? patch.leaseEndDate : t.leaseEndDate,
+        status: patch.status ?? t.status,
+      };
+      return updatedTenant;
+    });
+
+    let updatedLease: CanonicalLeaseRecord | null = null;
+    const nextLeases = sessionStore.leases.map((l) => {
+      if (
+        l.propertyId === propertyId &&
+        l.tenantId === tenancyId &&
+        l.provenance !== "helper_generated_demo"
+      ) {
+        updatedLease = {
+          ...l,
+          tenantName: updatedTenant.name,
+          monthlyRent: patch.monthlyRent !== undefined ? patch.monthlyRent : l.monthlyRent,
+          startDate: patch.moveInDate ?? l.startDate,
+          endDate: patch.leaseEndDate ?? l.endDate,
+          depositAmount: patch.depositAmount !== undefined ? patch.depositAmount : l.depositAmount,
+          leaseNumber: patch.leaseNumber !== undefined ? patch.leaseNumber.trim() : l.leaseNumber,
+          paymentFrequency: patch.paymentFrequency ?? l.paymentFrequency,
+          placementSource:
+            patch.placementSource !== undefined ? patch.placementSource : l.placementSource,
+          noticePeriod: patch.noticePeriod !== undefined ? patch.noticePeriod : l.noticePeriod,
+          responsibleParty:
+            patch.responsibleParty !== undefined ? patch.responsibleParty : l.responsibleParty,
+          status: patch.status === "Ended" ? "Ended" : l.status,
+        };
+        return updatedLease;
+      }
+      return l;
+    });
+
+    sessionStore = {
+      ...sessionStore,
+      tenants: nextTenants,
+      leases: nextLeases,
+    };
+    notifySubscribers();
+
+    return { ok: true, data: { tenant: updatedTenant, lease: updatedLease } };
+  },
+
+  async addPropertyPayment(
+    propertyId: string,
+    input: AddPropertyPaymentInput
+  ): Promise<
+    SessionOperationResult<{
+      payment: CanonicalPaymentRecord;
+      summary: PropertyPaymentSummary;
+    }>
+  > {
+    await delay(60);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    if (!Number.isFinite(input.amountDue) || input.amountDue < 0) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Payment amountDue must be zero or greater.",
+      };
+    }
+
+    const isUpcoming = Boolean(input.isUpcomingSchedule);
+    const computedPaid = isUpcoming
+      ? 0
+      : input.amountPaid !== undefined
+        ? input.amountPaid
+        : input.status === "Paid"
+          ? input.amountDue
+          : 0;
+
+    const id = nextSessionId(isUpcoming ? "up-sess" : "pay-sess");
+    const derivedMetrics = derivePropertyMetrics(sessionStore, propertyId, undefined, {
+      includeSessionPreview: true,
+    });
+
+    const created: CanonicalPaymentRecord = {
+      id,
+      invoiceNumber:
+        input.invoiceNumber?.trim() ||
+        `${isUpcoming ? "SCHED" : "RP-S"}-${String(sessionSeq).padStart(4, "0")}`,
+      tenantName: input.tenantName ?? derivedMetrics.activeTenantName,
+      payerType:
+        input.payerType ??
+        (derivedMetrics.activeTenancyType === "Council / Housing"
+          ? "Council"
+          : derivedMetrics.activeTenantName
+            ? "Tenant"
+            : "Unknown"),
+      branchId: prop.branchId,
+      period: input.period?.trim() || null,
+      dueDate: input.dueDate,
+      paidDate: isUpcoming
+        ? null
+        : input.paidDate !== undefined
+          ? input.paidDate
+          : input.status === "Paid"
+            ? input.dueDate
+            : null,
+      amountDue: input.amountDue,
+      amountPaid: computedPaid,
+      paymentType: input.paymentType ?? "Rent",
+      paymentMethod: input.paymentMethod ?? null,
+      status: isUpcoming ? "Due" : input.status,
+      isUpcomingSchedule: isUpcoming,
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: id,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: isUpcoming
+        ? "Temporary browser-session upcoming payment schedule (not persisted)."
+        : "Temporary browser-session payment record (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${id}`,
+    };
+
+    sessionStore = {
+      ...sessionStore,
+      payments: [created, ...sessionStore.payments],
+    };
+    notifySubscribers();
+
+    return {
+      ok: true,
+      data: {
+        payment: created,
+        summary: derivePropertyPaymentSummary(sessionStore, propertyId, {
+          includeSessionPreview: true,
+        }),
+      },
+    };
+  },
+
+  async addPropertyMaintenanceJob(
+    propertyId: string,
+    input: AddPropertyMaintenanceJobInput
+  ): Promise<SessionOperationResult<{ job: CanonicalMaintenanceRecord }>> {
+    await delay(60);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    if (input.title.trim().length < 2) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Maintenance job title must be at least 2 characters.",
+      };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const id = nextSessionId("mnt-sess");
+    const created: CanonicalMaintenanceRecord = {
+      id,
+      jobNumber: `JOB-${4401 + sessionStore.maintenanceJobs.length}`,
+      title: input.title.trim(),
+      category: input.category ?? "General",
+      branchId: prop.branchId,
+      branchName: prop.branchName,
+      reportedBy: input.reportedBy?.trim() || "Staff",
+      contractorId: null,
+      contractorName: input.assignedTo?.trim() || null,
+      priority: input.priority,
+      status: input.status ?? "Open",
+      reportedDate: input.reportedDate ?? today,
+      scheduledDate: input.scheduledDate ?? null,
+      estimatedCost: input.estimatedCost ?? 0,
+      description: input.description.trim(),
+      photos: input.photos ? [...input.photos] : [],
+      scope: "property",
+      scopeConfirmationStatus: "confirmed",
+      propertyId: prop.id,
+      buildingGroupId: prop.buildingGroupId ?? null,
+      provenance: "session_preview",
+      sourceDataset: "FRONTEND_SESSION",
+      originalRecordId: id,
+      legacyPropertyId: prop.legacyRefs.legacyPropertyId ?? null,
+      legacyUnitId: prop.legacyRefs.legacyUnitId ?? null,
+      legacyUnitCode: prop.legacyRefs.legacyUnitCode ?? null,
+      scopeNote: "Temporary browser-session maintenance job (not persisted).",
+      unresolvedIssues: [],
+      manifestId: `session-${id}`,
+    };
+
+    sessionStore = {
+      ...sessionStore,
+      maintenanceJobs: [created, ...sessionStore.maintenanceJobs],
+    };
+    notifySubscribers();
+
+    return { ok: true, data: { job: created } };
+  },
+
+  async updatePropertyMaintenanceJob(
+    propertyId: string,
+    jobId: string,
+    patch: UpdatePropertyMaintenanceJobPatch
+  ): Promise<SessionOperationResult<{ job: CanonicalMaintenanceRecord }>> {
+    await delay(50);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    const target = sessionStore.maintenanceJobs.find(
+      (j) => j.id === jobId && j.propertyId === propertyId
+    );
+    if (!target) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Maintenance job '${jobId}' was not found on property '${propertyId}'.`,
+      };
+    }
+
+    if (target.provenance === "helper_generated_demo") {
+      return {
+        ok: false,
+        code: "DEMO_RECORD_IMMUTABLE",
+        error: `Maintenance job '${jobId}' is a helper-generated demo fixture and cannot be mutated.`,
+      };
+    }
+
+    if (patch.title !== undefined && patch.title.trim().length < 2) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Maintenance job title must be at least 2 characters.",
+      };
+    }
+
+    let updatedJob: CanonicalMaintenanceRecord = target;
+    const nextJobs = sessionStore.maintenanceJobs.map((j) => {
+      if (j.id !== jobId) return j;
+      updatedJob = {
+        ...j,
+        title: patch.title !== undefined ? patch.title.trim() : j.title,
+        description: patch.description !== undefined ? patch.description.trim() : j.description,
+        category: patch.category ?? j.category,
+        priority: patch.priority ?? j.priority,
+        contractorName:
+          patch.contractorName !== undefined ? patch.contractorName : j.contractorName,
+        status: patch.status ?? j.status,
+        estimatedCost: patch.estimatedCost !== undefined ? patch.estimatedCost : j.estimatedCost,
+        reportedDate: patch.reportedDate ?? j.reportedDate,
+        scheduledDate:
+          patch.scheduledDate !== undefined ? patch.scheduledDate : j.scheduledDate,
+        photos: patch.photos !== undefined ? [...patch.photos] : j.photos,
+      };
+      return updatedJob;
+    });
+
+    sessionStore = { ...sessionStore, maintenanceJobs: nextJobs };
+    notifySubscribers();
+
+    return { ok: true, data: { job: updatedJob } };
+  },
+
+  async updatePropertyRentTerms(
+    propertyId: string,
+    patch: UpdatePropertyRentTermsPatch
+  ): Promise<
+    SessionOperationResult<{
+      property: RentableProperty;
+      rentTerms: PropertyRentTermsMetadata;
+    }>
+  > {
+    await delay(50);
+    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: `Property '${propertyId}' was not found.`,
+      };
+    }
+
+    if (
+      patch.targetRent !== undefined &&
+      patch.targetRent !== null &&
+      (!Number.isFinite(patch.targetRent) || patch.targetRent < 0)
+    ) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        error: "Target rent must be null or a non-negative number.",
+      };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    let updatedProperty: RentableProperty = prop;
+    if (patch.targetRent !== undefined) {
+      const nextProperties = sessionStore.properties.map((p) => {
+        if (p.id !== propertyId) return p;
+        updatedProperty = {
+          ...p,
+          targetRent: patch.targetRent,
+          updatedAt: today,
+        };
+        return updatedProperty;
+      });
+      sessionStore = { ...sessionStore, properties: nextProperties };
+    }
+
+    const existingTerms = rentTermsByPropertyId[propertyId];
+    const nextTerms: PropertyRentTermsMetadata = {
+      propertyId,
+      paymentFrequency:
+        patch.paymentFrequency ?? existingTerms?.paymentFrequency ?? "Monthly",
+      rentReviewDate:
+        patch.rentReviewDate !== undefined
+          ? patch.rentReviewDate
+          : existingTerms?.rentReviewDate ?? null,
+      lastRentChange:
+        patch.lastRentChange !== undefined
+          ? patch.lastRentChange
+          : existingTerms?.lastRentChange ?? null,
+      rentIncreaseNext:
+        patch.rentIncreaseNext !== undefined
+          ? patch.rentIncreaseNext
+          : existingTerms?.rentIncreaseNext ?? null,
+      updatedAt: today,
+    };
+
+    rentTermsByPropertyId = {
+      ...rentTermsByPropertyId,
+      [propertyId]: nextTerms,
+    };
+    notifySubscribers();
+
+    return { ok: true, data: { property: updatedProperty, rentTerms: nextTerms } };
+  },
+
+  // ---------------------------------------------------------------------------
+  // SYNC SELECTORS, ROUTE RESOLVERS & TRACEABILITY HELPERS
+  // ---------------------------------------------------------------------------
+
+  getBuildingPropertiesSync(buildingGroupId: string): RentableProperty[] {
+    return getPropertiesByBuildingGroup(sessionStore, buildingGroupId);
+  },
+
+  getSiblingPropertiesSync(propertyId: string): RentableProperty[] {
+    return getSiblingProperties(sessionStore, propertyId);
+  },
+
+  derivePropertyMetricsSync(
+    propertyId: string,
+    options?: { includeSessionPreview?: boolean }
+  ): DerivedPropertyMetrics {
+    return derivePropertyMetrics(sessionStore, propertyId, undefined, options);
+  },
+
+  deriveBuildingMetricsSync(
+    buildingGroupId: string,
+    options?: { includeSessionPreview?: boolean }
+  ): DerivedBuildingMetrics {
+    return deriveBuildingMetrics(sessionStore, buildingGroupId, options);
+  },
+
+  getScopedRecordsForPropertySync(
+    propertyId: string,
+    options?: ScopeFilterOptions
+  ): PropertyScopedRecordBuckets {
+    return getScopedRecordsForProperty(sessionStore, propertyId, options);
+  },
+
+  getScopedRecordsForBuildingSync(
+    buildingGroupId: string,
+    options?: ScopeFilterOptions
+  ): BuildingScopedRecordBuckets {
+    return getScopedRecordsForBuilding(sessionStore, buildingGroupId, options);
+  },
+
+  getPropertyPaymentSummarySync(
+    propertyId: string,
+    options?: { includeSessionPreview?: boolean }
+  ): PropertyPaymentSummary {
+    return derivePropertyPaymentSummary(sessionStore, propertyId, options);
+  },
+
+  getPropertyRentTermsSync(propertyId: string): PropertyRentTermsMetadata | null {
+    return rentTermsByPropertyId[propertyId] ?? null;
+  },
+
+  getPropertyTimelineSync(propertyId: string): CanonicalTenancyTimelineEvent[] {
+    return timelineEventsByPropertyId[propertyId] ?? [];
+  },
+
+  resolveRouteTargetSync(idOrSlug: string): LegacyRouteResolution {
+    return resolveLegacyRouteTarget(sessionStore, idOrSlug);
+  },
+
+  resolveUnitsRouteTargetSync(requestedId: string): UnitsRouteResolution {
+    return resolveUnitsRouteTarget(sessionStore, requestedId);
+  },
+
+  getMigrationManifestSync(): MigrationManifest {
+    return MIGRATION_MANIFEST;
+  },
+
+  getUnresolvedManifestEntriesSync(): MigrationManifestEntry[] {
+    return getUnresolvedManifestEntries(sessionStore);
+  },
+
+  resolveCanonicalTargetSync(
+    sourceDataset: MigrationSourceDataset,
+    originalRecordId: string
+  ): MigrationManifestEntry | null {
+    return resolveCanonicalTarget(sessionStore, sourceDataset, originalRecordId);
+  },
+
+  resolveLegacySourceSync(canonicalId: string): MigrationManifestEntry[] {
+    return resolveLegacySource(sessionStore, canonicalId);
+  },
+};

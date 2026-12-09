@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { resolveCrossModulePropertyLink } from "@/features/properties/shared/resolve-property-link";
 import {
   computeBranchMetrics,
   formatCurrentAuditTimestamp,
@@ -497,10 +498,17 @@ export function AdminStoreProvider({ children }: { children: React.ReactNode }) 
         )
       );
 
+      const resolvedPropertyLink = resolveCrossModulePropertyLink({
+        address: prop.address,
+        postcode: prop.postcode,
+      });
+
       appendAudit({
         action: "Reassigned",
         record: `Property: ${prop.propertyCode} (${prop.address.split(",")[0]})`,
-        recordHref: `/properties/${prop.propertyRouteId}`,
+        recordHref: resolvedPropertyLink.resolved
+          ? resolvedPropertyLink.href
+          : undefined,
         branchId: destBranch.id,
         branchLabel: destBranch.shortName,
         details: `Reassigned ${prop.propertyCode} (${prop.address}) from ${sourceBranch?.name ?? "Previous Branch"} to ${destBranch.name}.`,

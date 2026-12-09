@@ -3,10 +3,13 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowUpDown,
+  Building2,
   ChevronLeft,
   ChevronRight,
   Eye,
+  FileText,
   Search,
   ShieldCheck,
   Upload,
@@ -14,10 +17,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/shared/state-views";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { getAccessibleComplianceBranches } from "@/features/compliance/components/compliance-record-branch-guard";
 import { ComplianceStatusBadge } from "@/features/compliance/components/compliance-status-badge";
 import { useComplianceStore } from "@/features/compliance/context/compliance-store-context";
 import {
-  COMPLIANCE_BRANCHES,
   COMPLIANCE_PROPERTIES,
   calculateDaysRemaining,
   computeExpiryStatus,
@@ -27,6 +30,7 @@ import {
   type ComplianceRecordType,
   type RenewalHistoryEntry,
 } from "@/features/compliance/data/compliance-module-data";
+import { useBranch } from "@/hooks/use-branch";
 import { cn } from "@/lib/utils";
 
 type ComplianceTab =
@@ -53,6 +57,32 @@ interface FlattenedRenewalRow {
 
 export function ComplianceView() {
   const { records } = useComplianceStore();
+  const { accessibleBranches, canAccessAllBranches, hasBranchAssignment, activeBranchName } =
+    useBranch();
+
+  const allowedComplianceBranches = useMemo(
+    () =>
+      getAccessibleComplianceBranches(
+        accessibleBranches.map((b) => b.id),
+        canAccessAllBranches,
+        hasBranchAssignment
+      ),
+    [accessibleBranches, canAccessAllBranches, hasBranchAssignment]
+  );
+
+  const branchScopedRecords = useMemo(() => {
+    if (!hasBranchAssignment) return [];
+    if (canAccessAllBranches) return records;
+    const allowedSet = new Set(allowedComplianceBranches);
+    return records.filter((r) => allowedSet.has(r.branch));
+  }, [records, hasBranchAssignment, canAccessAllBranches, allowedComplianceBranches]);
+
+  const branchScopedProperties = useMemo(() => {
+    if (!hasBranchAssignment) return [];
+    if (canAccessAllBranches) return COMPLIANCE_PROPERTIES;
+    const allowedSet = new Set(allowedComplianceBranches);
+    return COMPLIANCE_PROPERTIES.filter((p) => allowedSet.has(p.branch));
+  }, [hasBranchAssignment, canAccessAllBranches, allowedComplianceBranches]);
 
   const [activeTab, setActiveTab] = useState<ComplianceTab>("expiring_soon");
   const [propertyFilter, setPropertyFilter] = useState("All");
@@ -60,6 +90,7 @@ export function ComplianceView() {
   const [recordTypeFilter, setRecordTypeFilter] = useState<"All" | ComplianceRecordType>(
     "All"
   );
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [expirySortAsc, setExpirySortAsc] = useState(true);
   const [page, setPage] = useState(1);
@@ -68,29 +99,46 @@ export function ComplianceView() {
     setPropertyFilter("All");
     setBranchFilter("All");
     setRecordTypeFilter("All");
+    setAttentionOnly(false);
     setSearchQuery("");
     setPage(1);
   };
 
-  // Pre-compute counts for tab pills
+  // Pre-compute counts for tab pills and properties needing attention
   const tabCounts = useMemo(() => {
     let expiringSoon = 0;
     let upcoming = 0;
     let expired = 0;
     let valid = 0;
     let renewedHistory = 0;
+    const attentionPropertyIds = new Set<string>();
 
-    for (const r of records) {
+    for (const r of branchScopedRecords) {
       const st = computeExpiryStatus(r.expiryDate);
-      if (st === "Expiring Soon") expiringSoon += 1;
-      else if (st === "Upcoming") upcoming += 1;
-      else if (st === "Expired / Overdue") expired += 1;
-      else valid += 1;
+      if (st === "Expiring Soon") {
+        expiringSoon += 1;
+        attentionPropertyIds.add(r.propertyId);
+      } else if (st === "Upcoming") {
+        upcoming += 1;
+      } else if (st === "Expired / Overdue") {
+        expired += 1;
+        attentionPropertyIds.add(r.propertyId);
+      } else {
+        valid += 1;
+      }
       renewedHistory += r.renewalHistory.length;
     }
 
-    return { expiringSoon, upcoming, expired, valid, renewedHistory };
-  }, [records]);
+    return {
+      expiringSoon,
+      upcoming,
+      expired,
+      valid,
+      renewedHistory,
+      attentionPropertyCount: attentionPropertyIds.size,
+      attentionPropertyIds,
+    };
+  }, [branchScopedRecords]);
 
   const matchesSharedFilters = (item: {
     propertyId: string;
@@ -102,8 +150,9 @@ export function ComplianceView() {
     fileName: string;
   }) => {
     if (propertyFilter !== "All" && item.propertyId !== propertyFilter) return false;
-    if (branchFilter !== "All" && item.branch !== branchFilter) return false;
+    if (canAccessAllBranches && branchFilter !== "All" && item.branch !== branchFilter) return false;
     if (recordTypeFilter !== "All" && item.recordType !== recordTypeFilter) return false;
+    if (attentionOnly && !tabCounts.attentionPropertyIds.has(item.propertyId)) return false;
 
     const q = searchQuery.trim().toLowerCase();
     if (q) {
@@ -123,7 +172,7 @@ export function ComplianceView() {
 
   const activeRecordsFiltered = useMemo<ComplianceRecord[]>(() => {
     if (activeTab === "renewed_history") return [];
-    const list = records.filter((rec) => {
+    const list = branchScopedRecords.filter((rec) => {
       const status = computeExpiryStatus(rec.expiryDate);
       if (activeTab === "expiring_soon" && status !== "Expiring Soon") return false;
       if (activeTab === "upcoming" && status !== "Upcoming") return false;
@@ -147,19 +196,21 @@ export function ComplianceView() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    records,
+    branchScopedRecords,
     activeTab,
     propertyFilter,
     branchFilter,
     recordTypeFilter,
+    attentionOnly,
     searchQuery,
     expirySortAsc,
+    canAccessAllBranches,
   ]);
 
   const renewedHistoryFiltered = useMemo<FlattenedRenewalRow[]>(() => {
     if (activeTab !== "renewed_history") return [];
     const rows: FlattenedRenewalRow[] = [];
-    for (const rec of records) {
+    for (const rec of branchScopedRecords) {
       for (const entry of rec.renewalHistory) {
         if (
           matchesSharedFilters({
@@ -193,13 +244,15 @@ export function ComplianceView() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    records,
+    branchScopedRecords,
     activeTab,
     propertyFilter,
     branchFilter,
     recordTypeFilter,
+    attentionOnly,
     searchQuery,
     expirySortAsc,
+    canAccessAllBranches,
   ]);
 
   const totalItems =
@@ -265,10 +318,114 @@ export function ComplianceView() {
           >
             <Link href="/compliance/upload">
               <Upload className="h-4 w-4" aria-hidden="true" />
-              Upload New Certificate
+              Upload Certificates
             </Link>
           </Button>
         </PermissionGate>
+      </div>
+
+      {/* Compliance Health Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("expired");
+            setPage(1);
+          }}
+          className="rounded-xl border border-[#FECACA] bg-[#FEF2F2]/70 px-4 py-3 text-left transition-colors hover:border-[#DC2626] cursor-pointer"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B91C1C]">
+            Expired / Overdue
+          </p>
+          <p className="mt-1 text-2xl font-bold text-[#102541] tabular-nums">
+            {tabCounts.expired}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("expiring_soon");
+            setPage(1);
+          }}
+          className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/70 px-4 py-3 text-left transition-colors hover:border-[#D97706] cursor-pointer"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#B45309]">
+            Expiring Soon (&le;30d)
+          </p>
+          <p className="mt-1 text-2xl font-bold text-[#102541] tabular-nums">
+            {tabCounts.expiringSoon}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("upcoming");
+            setPage(1);
+          }}
+          className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 px-4 py-3 text-left transition-colors hover:border-[#2563EB] cursor-pointer"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1D4ED8]">
+            Upcoming (31–90d)
+          </p>
+          <p className="mt-1 text-2xl font-bold text-[#102541] tabular-nums">
+            {tabCounts.upcoming}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("valid");
+            setPage(1);
+          }}
+          className="rounded-xl border border-[#BBF7D0] bg-[#ECFDF5]/60 px-4 py-3 text-left transition-colors hover:border-[#16A34A] cursor-pointer"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#15803D]">
+            Valid (&gt;90d)
+          </p>
+          <p className="mt-1 text-2xl font-bold text-[#102541] tabular-nums">
+            {tabCounts.valid}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAttentionOnly((prev) => !prev);
+            setPage(1);
+          }}
+          className={cn(
+            "rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer",
+            attentionOnly
+              ? "border-[#102541] bg-[#102541] text-white"
+              : "border-[#E5E0D8] bg-white hover:border-[#B8955C]"
+          )}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <p
+              className={cn(
+                "text-[11px] font-semibold uppercase tracking-wide",
+                attentionOnly ? "text-[#F5E6CC]" : "text-[#8E6F3E]"
+              )}
+            >
+              Properties Needing Attention
+            </p>
+            <AlertTriangle
+              className={cn("h-3.5 w-3.5", attentionOnly ? "text-[#F5E6CC]" : "text-[#D97706]")}
+              aria-hidden="true"
+            />
+          </div>
+          <p
+            className={cn(
+              "mt-1 text-2xl font-bold tabular-nums",
+              attentionOnly ? "text-white" : "text-[#102541]"
+            )}
+          >
+            {tabCounts.attentionPropertyCount}
+          </p>
+        </button>
       </div>
 
       {/* Navigation Tabs */}
@@ -338,7 +495,7 @@ export function ComplianceView() {
               className={selectClass}
             >
               <option value="All">All Properties</option>
-              {COMPLIANCE_PROPERTIES.map((prop) => (
+              {branchScopedProperties.map((prop) => (
                 <option key={prop.propertyId} value={prop.propertyId}>
                   {prop.propertyName}
                 </option>
@@ -353,22 +510,29 @@ export function ComplianceView() {
             >
               Branch
             </label>
-            <select
-              id="cmp-filter-branch"
-              value={branchFilter}
-              onChange={(e) => {
-                setBranchFilter(e.target.value);
-                setPage(1);
-              }}
-              className={selectClass}
-            >
-              <option value="All">All Branches</option>
-              {COMPLIANCE_BRANCHES.map((branch) => (
-                <option key={branch} value={branch}>
-                  {branch}
-                </option>
-              ))}
-            </select>
+            {canAccessAllBranches ? (
+              <select
+                id="cmp-filter-branch"
+                value={branchFilter}
+                onChange={(e) => {
+                  setBranchFilter(e.target.value);
+                  setPage(1);
+                }}
+                className={selectClass}
+              >
+                <option value="All">All Branches</option>
+                {allowedComplianceBranches.map((branch) => (
+                  <option key={branch} value={branch}>
+                    {branch}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="flex h-10 items-center gap-1.5 rounded-lg border border-[#DCD6CC] bg-[#FAF8F4] px-3 text-xs font-medium text-[#102541]">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-[#B8955C]" aria-hidden="true" />
+                <span className="truncate">{activeBranchName}</span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5 lg:col-span-3">
@@ -453,16 +617,29 @@ export function ComplianceView() {
       <div className="overflow-hidden rounded-xl border border-[#E5E0D8] bg-white shadow-xs">
         {totalItems === 0 ? (
           <div className="p-8">
-            <EmptyState
-              icon={<ShieldCheck className="h-6 w-6" />}
-              title="No compliance records match your filters"
-              description="Try adjusting your filters or switch to another expiry category tab."
-              action={
-                <Button variant="outline" onClick={handleReset}>
-                  Reset Filters
-                </Button>
-              }
-            />
+            {!canAccessAllBranches && allowedComplianceBranches.length === 0 ? (
+              <EmptyState
+                icon={<ShieldCheck className="h-6 w-6" />}
+                title="No branch-attributed compliance records available"
+                description={`Regional compliance records in this module cannot be separated between Premier Properties Stratford and Premier Properties Woodford, so ambiguous London records are hidden for ${activeBranchName}. View branch-specific certificates inside Property Details.`}
+                action={
+                  <Button asChild variant="outline">
+                    <Link href="/properties">Open Property Portfolio</Link>
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={<ShieldCheck className="h-6 w-6" />}
+                title="No compliance records match your filters"
+                description="Try adjusting your filters or switch to another expiry category tab."
+                action={
+                  <Button variant="outline" onClick={handleReset}>
+                    Reset Filters
+                  </Button>
+                }
+              />
+            )}
           </div>
         ) : activeTab === "renewed_history" ? (
           <div className="overflow-x-auto">
@@ -539,8 +716,9 @@ export function ComplianceView() {
                 <tr className="border-b border-[#E8EDF3] bg-[#F6F8FB] text-[#222222]">
                   <th className="px-4 py-3.5 font-semibold">Record Type</th>
                   <th className="px-4 py-3.5 font-semibold">Property</th>
-                  <th className="px-4 py-3.5 font-semibold">Document / Agreement</th>
+                  <th className="px-4 py-3.5 font-semibold">Certificate &amp; Document</th>
                   <th className="px-4 py-3.5 text-center font-semibold">Related Party</th>
+                  <th className="px-4 py-3.5 text-center font-semibold">Issue Date</th>
                   <th className="px-4 py-3.5 text-center font-semibold">
                     <button
                       type="button"
@@ -589,9 +767,18 @@ export function ComplianceView() {
                         >
                           {record.certificateType}
                         </Link>
+                        <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-[#666666]">
+                          <FileText className="h-3 w-3 shrink-0 text-[#B8955C]" aria-hidden="true" />
+                          <span className="truncate max-w-[220px]">
+                            {record.currentDocument.fileName}
+                          </span>
+                        </span>
                       </td>
                       <td className="px-4 py-4 text-center text-[#222222]">
                         {record.relatedParty}
+                      </td>
+                      <td className="px-4 py-4 text-center whitespace-nowrap text-[#666666]">
+                        {formatUkDate(record.issueDate)}
                       </td>
                       <td className="px-4 py-4 text-center whitespace-nowrap text-[#222222]">
                         {formatUkDate(record.expiryDate)}

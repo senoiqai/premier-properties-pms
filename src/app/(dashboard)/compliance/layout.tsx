@@ -1,4 +1,5 @@
 import React from "react";
+import { RoleGuard } from "@/components/shared/role-guard";
 import { ComplianceStoreProvider } from "@/features/compliance/context/compliance-store-context";
 
 export default function ComplianceModuleLayout({
@@ -6,5 +7,9 @@ export default function ComplianceModuleLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <ComplianceStoreProvider>{children}</ComplianceStoreProvider>;
+  return (
+    <RoleGuard requiredPermission="compliance:view">
+      <ComplianceStoreProvider>{children}</ComplianceStoreProvider>
+    </RoleGuard>
+  );
 }

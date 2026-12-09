@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useRef, useState } from "react";
 import {
   COMPLIANCE_PROPERTIES,
   INITIAL_COMPLIANCE_RECORDS,
@@ -66,6 +66,7 @@ export function ComplianceStoreProvider({
   const [records, setRecords] = useState<ComplianceRecord[]>(
     INITIAL_COMPLIANCE_RECORDS
   );
+  const nextSeqRef = useRef<number>(115 + INITIAL_COMPLIANCE_RECORDS.length);
 
   const getRecordById = useCallback(
     (recordId: string) => {
@@ -84,7 +85,8 @@ export function ComplianceStoreProvider({
   const createRecord = useCallback(
     (payload: CreateComplianceRecordPayload): ComplianceRecord => {
       const today = todayIsoDate();
-      const nextNum = 115 + records.length;
+      const nextNum = nextSeqRef.current;
+      nextSeqRef.current += 1;
       const prefix = payload.recordType === "Contract" ? "CNT" : "CMP";
       const code = `${prefix}-${String(nextNum).padStart(4, "0")}`;
       const id = code.toLowerCase();
@@ -140,7 +142,7 @@ export function ComplianceStoreProvider({
       setRecords((prev) => [created, ...prev]);
       return created;
     },
-    [records.length]
+    []
   );
 
   /**

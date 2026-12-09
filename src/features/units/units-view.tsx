@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
+  AlertTriangle,
   Ban,
+  Building2,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -24,7 +26,6 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -34,41 +35,43 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/dialogs/confirm-dialog";
-import { EmptyState } from "@/components/shared/state-views";
+import { BranchScopeBar } from "@/components/shared/branch-scope-bar";
 import { PermissionGate } from "@/components/shared/permission-gate";
+import { RoleGuard } from "@/components/shared/role-guard";
+import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/shared/state-views";
+import { useBranch } from "@/hooks/use-branch";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
-  INITIAL_UNITS_LIST,
-  type UnitListRecord,
-  type UnitOccupancyStatus,
-} from "@/features/units/data/units-module-data";
+  buildCanonicalUnitDirectoryRows,
+  computeUnitsStatusCounts,
+  DEFAULT_UNITS_DIRECTORY_FILTERS,
+  extractPropertyGroupOptions,
+  filterCanonicalUnitRows,
+  paginateCanonicalUnitRows,
+  sortCanonicalUnitRows,
+  UNITS_DIRECTORY_PAGE_SIZE,
+  type CanonicalUnitDirectoryRow,
+  type CanonicalUnitIndicator,
+  type UnitsDirectoryFilters,
+  type UnitsDirectorySortKey,
+  type UnitsStatusTabKey,
+} from "@/features/units/adapters/canonical-units-adapter";
+import { canonicalPropertiesService } from "@/services/api";
+import type {
+  BuildingGroup,
+  RentableOccupancyStatus,
+  RentableProperty,
+} from "@/types/entities";
+import { getBranchDisplayName } from "@/lib/branch-display";
 import { cn, formatCurrency } from "@/lib/utils";
 
-type StatusPillKey = "All Units" | "Available" | "Occupied" | "Under Maintenance";
-
-const STATUS_PILLS: StatusPillKey[] = [
-  "All Units",
-  "Available",
-  "Occupied",
-  "Under Maintenance",
+const STATUS_TABS: { key: UnitsStatusTabKey; label: string }[] = [
+  { key: "All", label: "All Units" },
+  { key: "Available", label: "Available" },
+  { key: "Occupied", label: "Occupied" },
+  { key: "Under Maintenance", label: "Under Maintenance" },
+  { key: "Incomplete", label: "Incomplete" },
 ];
-
-interface UnitsFilterDraft {
-  property: string;
-  branch: string;
-  occupancyStatus: string;
-  minRent: string;
-  maxRent: string;
-  voidDuration: string;
-}
-
-const DEFAULT_FILTER_DRAFT: UnitsFilterDraft = {
-  property: "all",
-  branch: "all",
-  occupancyStatus: "all",
-  minRent: "",
-  maxRent: "",
-  voidDuration: "any",
-};
 
 const assignSchema = z.object({
   tenantName: z.string().min(2, "Tenant or placement name is required"),
@@ -79,26 +82,8 @@ const assignSchema = z.object({
 type AssignFormInput = z.input<typeof assignSchema>;
 type AssignFormValues = z.output<typeof assignSchema>;
 
-const addUnitSchema = z.object({
-  unitNumber: z.string().min(2, "Unit or room number is required"),
-  parentProperty: z.string().min(1, "Parent property is required"),
-  branchName: z.string().min(1, "Branch is required"),
-  floorRoomType: z.string().min(2, "Floor / room type is required"),
-  targetRent: z.coerce.number().min(100, "Enter a valid monthly target rent"),
-  status: z.enum(["Available", "Occupied", "Under Maintenance", "On Hold"]),
-  notes: z.string().optional(),
-});
-
-type AddUnitFormInput = z.input<typeof addUnitSchema>;
-type AddUnitFormValues = z.output<typeof addUnitSchema>;
-
-const PAGE_SIZE = 5;
-
-function UnitStatusBadge({ status }: { status: UnitOccupancyStatus }) {
-  const styleMap: Record<
-    UnitOccupancyStatus,
-    { pill: string; dot: string }
-  > = {
+function UnitStatusBadge({ status }: { status: RentableOccupancyStatus }) {
+  const styleMap: Record<RentableOccupancyStatus, { pill: string; dot: string }> = {
     Available: {
       pill: "bg-[#ECFDF5] text-[#16A34A] border-[#BBF7D0]",
       dot: "bg-[#16A34A]",
@@ -107,6 +92,10 @@ function UnitStatusBadge({ status }: { status: UnitOccupancyStatus }) {
       pill: "bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]",
       dot: "bg-[#2563EB]",
     },
+    Reserved: {
+      pill: "bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]",
+      dot: "bg-[#6D28D9]",
+    },
     "Under Maintenance": {
       pill: "bg-[#FFFBEB] text-[#D97706] border-[#FDE68A]",
       dot: "bg-[#D97706]",
@@ -114,6 +103,14 @@ function UnitStatusBadge({ status }: { status: UnitOccupancyStatus }) {
     "On Hold": {
       pill: "bg-[#F3F4F6] text-[#64748B] border-[#E5E7EB]",
       dot: "bg-[#64748B]",
+    },
+    Unavailable: {
+      pill: "bg-[#F3F4F6] text-[#4B5563] border-[#D1D5DB]",
+      dot: "bg-[#4B5563]",
+    },
+    Incomplete: {
+      pill: "bg-[#FAF7F0] text-[#8E6F3E] border-[#B8955C]/40",
+      dot: "bg-[#B8955C]",
     },
   };
 
@@ -131,19 +128,65 @@ function UnitStatusBadge({ status }: { status: UnitOccupancyStatus }) {
   );
 }
 
+function IndicatorBadge({ indicator }: { indicator: CanonicalUnitIndicator }) {
+  const styleByKind: Record<CanonicalUnitIndicator["kind"], string> = {
+    session_preview: "border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+    conflict: "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]",
+    possible_duplicate: "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+    derived_slot: "border-[#D1D5DB] bg-[#F3F4F6] text-[#4B5563]",
+    incomplete_unconfirmed: "border-[#B8955C]/35 bg-[#F7EFE1] text-[#8E6F3E]",
+  };
+
+  return (
+    <span
+      title={indicator.detail}
+      className={cn(
+        "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap",
+        styleByKind[indicator.kind]
+      )}
+    >
+      {indicator.label}
+    </span>
+  );
+}
+
 export function UnitsView() {
-  const [units, setUnits] = useState<UnitListRecord[]>(() => INITIAL_UNITS_LIST);
-  const [statusPill, setStatusPill] = useState<StatusPillKey>("All Units");
-  const [draftFilters, setDraftFilters] = useState<UnitsFilterDraft>(DEFAULT_FILTER_DRAFT);
-  const [appliedFilters, setAppliedFilters] = useState<UnitsFilterDraft>(DEFAULT_FILTER_DRAFT);
+  return (
+    <RoleGuard requiredPermission="units:view">
+      <UnitsDirectoryContent />
+    </RoleGuard>
+  );
+}
+
+function UnitsDirectoryContent() {
+  const { activeBranchId, hasBranchAssignment, canAccessBranch } = useBranch();
+  const { can } = usePermissions();
+  const canViewProperties = can("properties:view");
+  const canWriteUnits = can("units:write") && hasBranchAssignment;
+  const effectiveBranchScope = hasBranchAssignment ? activeBranchId : "__none__";
+
+  const [properties, setProperties] = useState<RentableProperty[]>([]);
+  const [buildingGroups, setBuildingGroups] = useState<BuildingGroup[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [storeVersion, setStoreVersion] = useState(0);
+
+  const [statusTab, setStatusTab] = useState<UnitsStatusTabKey>("All");
+  const [draftFilters, setDraftFilters] = useState<UnitsDirectoryFilters>(
+    DEFAULT_UNITS_DIRECTORY_FILTERS
+  );
+  const [appliedFilters, setAppliedFilters] = useState<UnitsDirectoryFilters>(
+    DEFAULT_UNITS_DIRECTORY_FILTERS
+  );
+  const [sortBy, setSortBy] = useState<UnitsDirectorySortKey>("code-asc");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [page, setPage] = useState<number>(1);
 
-  // Dialog states
-  const [addUnitOpen, setAddUnitOpen] = useState(false);
+  // Bulk action dialogs
   const [assignOpen, setAssignOpen] = useState(false);
   const [voidConfirmOpen, setVoidConfirmOpen] = useState(false);
   const [holdConfirmOpen, setHoldConfirmOpen] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
 
   const assignForm = useForm<AssignFormInput, unknown, AssignFormValues>({
     resolver: zodResolver(assignSchema),
@@ -154,90 +197,159 @@ export function UnitsView() {
     },
   });
 
-  const addUnitForm = useForm<AddUnitFormInput, unknown, AddUnitFormValues>({
-    resolver: zodResolver(addUnitSchema),
-    defaultValues: {
-      unitNumber: "",
-      parentProperty: "44 Clemence Road",
-      branchName: "East London",
-      floorRoomType: "1st Floor / 1-Bed",
-      targetRent: 1100,
-      status: "Available",
-      notes: "",
-    },
-  });
+  const loadCanonicalUnits = () => {
+    setError(null);
+    Promise.all([
+      canonicalPropertiesService.listProperties(effectiveBranchScope),
+      canonicalPropertiesService.listBuildingGroups(effectiveBranchScope),
+    ])
+      .then(([propsData, bgData]) => {
+        setProperties(propsData);
+        setBuildingGroups(bgData);
+      })
+      .catch(() => setError("Unable to load canonical units and occupancy records."))
+      .finally(() => setLoading(false));
+  };
 
-  const propertyOptions = useMemo(
-    () => Array.from(new Set(units.map((u) => u.parentProperty))),
-    [units]
-  );
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      canonicalPropertiesService.listProperties(effectiveBranchScope),
+      canonicalPropertiesService.listBuildingGroups(effectiveBranchScope),
+    ])
+      .then(([propsData, bgData]) => {
+        if (!active) return;
+        setProperties(propsData);
+        setBuildingGroups(bgData);
+        setError(null);
+      })
+      .catch(() => {
+        if (active) setError("Unable to load canonical units and occupancy records.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-  const branchOptions = useMemo(
-    () => Array.from(new Set(units.map((u) => u.branchName))),
-    [units]
-  );
-
-  const tabCounts = useMemo(
-    () => ({
-      "All Units": units.length,
-      Available: units.filter((u) => u.status === "Available").length,
-      Occupied: units.filter((u) => u.status === "Occupied").length,
-      "Under Maintenance": units.filter((u) => u.status === "Under Maintenance").length,
-    }),
-    [units]
-  );
-
-  const filteredUnits = useMemo(() => {
-    const minRentNum = Number(appliedFilters.minRent) || 0;
-    const maxRentNum = Number(appliedFilters.maxRent) || 0;
-
-    return units.filter((u) => {
-      if (statusPill !== "All Units" && u.status !== statusPill) return false;
-      if (appliedFilters.property !== "all" && u.parentProperty !== appliedFilters.property) {
-        return false;
-      }
-      if (appliedFilters.branch !== "all" && u.branchName !== appliedFilters.branch) {
-        return false;
-      }
-      if (
-        appliedFilters.occupancyStatus !== "all" &&
-        u.status !== appliedFilters.occupancyStatus
-      ) {
-        return false;
-      }
-      if (minRentNum > 0 && u.targetRent < minRentNum) return false;
-      if (maxRentNum > 0 && u.targetRent > maxRentNum) return false;
-
-      if (appliedFilters.voidDuration !== "any") {
-        const vd = u.voidDays ?? 0;
-        if (appliedFilters.voidDuration === "1-7" && !(vd >= 1 && vd <= 7)) return false;
-        if (appliedFilters.voidDuration === "8-14" && !(vd >= 8 && vd <= 14)) return false;
-        if (appliedFilters.voidDuration === "15-30" && !(vd >= 15 && vd <= 30)) return false;
-        if (appliedFilters.voidDuration === "30+" && !(vd > 30)) return false;
-      }
-
-      return true;
+    const unsubscribe = canonicalPropertiesService.subscribe(() => {
+      if (!active) return;
+      setStoreVersion((v) => v + 1);
+      Promise.all([
+        canonicalPropertiesService.listProperties(effectiveBranchScope),
+        canonicalPropertiesService.listBuildingGroups(effectiveBranchScope),
+      ])
+        .then(([propsData, bgData]) => {
+          if (!active) return;
+          setProperties(propsData);
+          setBuildingGroups(bgData);
+        })
+        .catch(() => {});
     });
-  }, [units, statusPill, appliedFilters]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredUnits.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const startIndex = (safePage - 1) * PAGE_SIZE;
-  const pageUnits = filteredUnits.slice(startIndex, startIndex + PAGE_SIZE);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [effectiveBranchScope]);
 
-  const visibleIds = pageUnits.map((u) => u.id);
+  // Strict fail-closed branch enforcement over canonical entities
+  const scopedProperties = useMemo(
+    () =>
+      properties.filter(
+        (p) =>
+          canAccessBranch(p.branchId) &&
+          (activeBranchId === "all" || p.branchId === activeBranchId)
+      ),
+    [properties, canAccessBranch, activeBranchId]
+  );
+
+  const scopedBuildingGroups = useMemo(
+    () =>
+      buildingGroups.filter(
+        (bg) =>
+          canAccessBranch(bg.branchId) &&
+          (activeBranchId === "all" || bg.branchId === activeBranchId)
+      ),
+    [buildingGroups, canAccessBranch, activeBranchId]
+  );
+
+  // Build pure CanonicalUnitDirectoryRow[] via Stage C2.1 adapter
+  const allRows = useMemo<CanonicalUnitDirectoryRow[]>(() => {
+    void storeVersion;
+    return buildCanonicalUnitDirectoryRows(scopedProperties, scopedBuildingGroups);
+  }, [scopedProperties, scopedBuildingGroups, storeVersion]);
+
+  const propertyGroupOptions = useMemo(
+    () => extractPropertyGroupOptions(allRows),
+    [allRows]
+  );
+
+  const validGroupKeys = useMemo(
+    () => new Set(propertyGroupOptions.map((opt) => opt.key)),
+    [propertyGroupOptions]
+  );
+
+  const effectiveDraftGroupKey =
+    draftFilters.propertyGroupKey === "all" ||
+    validGroupKeys.has(draftFilters.propertyGroupKey)
+      ? draftFilters.propertyGroupKey
+      : "all";
+
+  const effectiveAppliedFilters = useMemo<UnitsDirectoryFilters>(
+    () => ({
+      ...appliedFilters,
+      branch: "all", // Global branch scoping is strictly managed via BranchScopeBar & BranchProvider
+      propertyGroupKey:
+        appliedFilters.propertyGroupKey === "all" ||
+        validGroupKeys.has(appliedFilters.propertyGroupKey)
+          ? appliedFilters.propertyGroupKey
+          : "all",
+    }),
+    [appliedFilters, validGroupKeys]
+  );
+
+  const statusCounts = useMemo(() => computeUnitsStatusCounts(allRows), [allRows]);
+
+  const provisionalBreakdown = useMemo(() => {
+    const derivedSlotCount = allRows.filter((r) => r.isDerivedSlot).length;
+    const possibleDuplicateCount = allRows.filter((r) => r.isPossibleDuplicate).length;
+    const conflictCount = allRows.filter((r) => r.hasContradiction).length;
+    const nonDerivedCount = allRows.length - derivedSlotCount;
+    return {
+      derivedSlotCount,
+      possibleDuplicateCount,
+      conflictCount,
+      nonDerivedCount,
+    };
+  }, [allRows]);
+
+  const filteredAndSortedRows = useMemo(() => {
+    const filtered = filterCanonicalUnitRows(allRows, statusTab, effectiveAppliedFilters);
+    return sortCanonicalUnitRows(filtered, sortBy);
+  }, [allRows, statusTab, effectiveAppliedFilters, sortBy]);
+
+  const pagination = useMemo(
+    () => paginateCanonicalUnitRows(filteredAndSortedRows, page, UNITS_DIRECTORY_PAGE_SIZE),
+    [filteredAndSortedRows, page]
+  );
+
+  const visibleRowIdSet = useMemo(() => new Set(allRows.map((r) => r.id)), [allRows]);
+  const activeSelectedIds = useMemo(
+    () => selectedIds.filter((id) => visibleRowIdSet.has(id)),
+    [selectedIds, visibleRowIdSet]
+  );
+
+  const pageIds = pagination.items.map((row) => row.id);
   const allVisibleSelected =
-    visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    pageIds.length > 0 && pageIds.every((id) => activeSelectedIds.includes(id));
   const someVisibleSelected =
-    !allVisibleSelected && visibleIds.some((id) => selectedIds.includes(id));
-
-  const hasSelection = selectedIds.length > 0;
+    !allVisibleSelected && pageIds.some((id) => activeSelectedIds.includes(id));
+  const hasSelection = activeSelectedIds.length > 0;
 
   const toggleSelectAll = () => {
     if (allVisibleSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
     } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
     }
   };
 
@@ -249,25 +361,33 @@ export function UnitsView() {
 
   const handleApplyFilters = (e: React.FormEvent) => {
     e.preventDefault();
-    setAppliedFilters({ ...draftFilters });
+    setAppliedFilters({
+      ...draftFilters,
+      propertyGroupKey: effectiveDraftGroupKey,
+    });
     setPage(1);
   };
 
   const handleResetFilters = () => {
-    setStatusPill("All Units");
-    setDraftFilters(DEFAULT_FILTER_DRAFT);
-    setAppliedFilters(DEFAULT_FILTER_DRAFT);
+    setStatusTab("All");
+    setDraftFilters(DEFAULT_UNITS_DIRECTORY_FILTERS);
+    setAppliedFilters(DEFAULT_UNITS_DIRECTORY_FILTERS);
+    setSortBy("code-asc");
     setPage(1);
   };
 
-  const selectedUnitLabels = units
-    .filter((u) => selectedIds.includes(u.id))
-    .map((u) => `${u.unitNumber} (${u.parentProperty})`)
+  const selectedRows = useMemo(
+    () => allRows.filter((row) => activeSelectedIds.includes(row.id)),
+    [allRows, activeSelectedIds]
+  );
+
+  const selectedUnitLabels = selectedRows
+    .map((r) => `${r.code}${r.unitLabel ? ` (${r.unitLabel})` : ""} — ${r.streetAddress}`)
     .join(", ");
 
   const handleOpenAssign = () => {
-    if (!hasSelection) return;
-    const first = units.find((u) => u.id === selectedIds[0]);
+    if (!canWriteUnits || !hasSelection) return;
+    const first = selectedRows[0];
     assignForm.reset({
       tenantName: "",
       tenancyType: "Private Tenant",
@@ -276,97 +396,138 @@ export function UnitsView() {
     setAssignOpen(true);
   };
 
-  const handleAssignSubmit = (values: AssignFormValues) => {
-    setUnits((prev) =>
-      prev.map((u) =>
-        selectedIds.includes(u.id)
-          ? {
-              ...u,
-              currentTenant: values.tenantName.trim(),
-              tenancyType: values.tenancyType,
-              currentRent: values.currentRent,
-              voidDays: null,
-              status: "Occupied",
-            }
-          : u
-      )
-    );
-    toast.success(
-      `Assigned ${values.tenantName.trim()} to ${selectedIds.length} unit${selectedIds.length > 1 ? "s" : ""} (Mock preview)`
-    );
-    setSelectedIds([]);
-    setAssignOpen(false);
+  const handleAssignSubmit = async (values: AssignFormValues) => {
+    if (!canWriteUnits || selectedRows.length === 0) return;
+    setIsMutating(true);
+    let updatedCount = 0;
+    let blockedCount = 0;
+    try {
+      for (const row of selectedRows) {
+        if (!canAccessBranch(row.branchId)) {
+          blockedCount += 1;
+          continue;
+        }
+        const canonicalTenantType =
+          values.tenancyType === "Council Placement" ? "Council / Housing" : "Private";
+        const res = await canonicalPropertiesService.assignTenantToProperty(row.id, {
+          tenantName: values.tenantName.trim(),
+          tenantType: canonicalTenantType,
+          monthlyRent: values.currentRent,
+          endPreviousActiveTenancy: true,
+        });
+        if (res.ok) {
+          updatedCount += 1;
+        } else {
+          blockedCount += 1;
+        }
+      }
+
+      if (updatedCount > 0) {
+        toast.success(
+          `Assigned ${values.tenantName.trim()} to ${updatedCount} rentable ${
+            updatedCount === 1 ? "record" : "records"
+          } (Frontend session preview)`
+        );
+      }
+      if (blockedCount > 0) {
+        toast.warning(
+          `${blockedCount} ${
+            blockedCount === 1 ? "record requires" : "records require"
+          } manual conflict review on Property Details before tenancy assignment.`
+        );
+      }
+      setSelectedIds([]);
+      setAssignOpen(false);
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleAddUnitSubmit = (values: AddUnitFormValues) => {
-    const matchedProperty = units.find((u) => u.parentProperty === values.parentProperty);
-    const nextNumber = units.length + 1;
-    const newUnit: UnitListRecord = {
-      id: `unit-${nextNumber}`,
-      unitNumber: values.unitNumber.trim(),
-      propertyId: matchedProperty?.propertyId ?? "prop-001",
-      propertyIdNumber: matchedProperty?.propertyIdNumber ?? "70653",
-      parentProperty: values.parentProperty,
-      parentPropertyFull: matchedProperty?.parentPropertyFull ?? values.parentProperty,
-      branchName: values.branchName,
-      floorRoomType: values.floorRoomType.trim(),
-      targetRent: values.targetRent,
-      currentRent: values.status === "Occupied" ? values.targetRent : null,
-      currentTenant: null,
-      tenancyType: null,
-      voidDays: values.status === "Occupied" ? null : 1,
-      status: values.status,
-      notes: values.notes?.trim() || "–",
-      heroImage: "/images/property-exterior.svg",
-    };
-
-    setUnits((prev) => [newUnit, ...prev]);
-    setAddUnitOpen(false);
-    addUnitForm.reset();
-    setPage(1);
-    toast.success(`${newUnit.unitNumber} added to ${newUnit.parentProperty} (Mock preview)`);
+  const handleConfirmMarkVoid = async () => {
+    if (!canWriteUnits || selectedRows.length === 0) return;
+    setIsMutating(true);
+    let updatedCount = 0;
+    let blockedCount = 0;
+    try {
+      for (const row of selectedRows) {
+        if (!canAccessBranch(row.branchId)) {
+          blockedCount += 1;
+          continue;
+        }
+        const res = await canonicalPropertiesService.markPropertyVoid(row.id);
+        if (res.ok) {
+          updatedCount += 1;
+        } else {
+          blockedCount += 1;
+        }
+      }
+      if (updatedCount > 0) {
+        toast.success(
+          `Marked ${updatedCount} rentable ${
+            updatedCount === 1 ? "record" : "records"
+          } as Available / Void (Frontend session preview)`
+        );
+      }
+      if (blockedCount > 0) {
+        toast.warning(
+          `${blockedCount} ${
+            blockedCount === 1 ? "record requires" : "records require"
+          } manual conflict review before changing occupancy.`
+        );
+      }
+      setSelectedIds([]);
+      setVoidConfirmOpen(false);
+    } finally {
+      setIsMutating(false);
+    }
   };
 
-  const handleConfirmMarkVoid = () => {
-    setUnits((prev) =>
-      prev.map((u) =>
-        selectedIds.includes(u.id)
-          ? {
-              ...u,
-              currentTenant: null,
-              tenancyType: null,
-              currentRent: null,
-              voidDays: 1,
-              status: "Available",
-            }
-          : u
-      )
-    );
-    toast.success(
-      `Marked ${selectedIds.length} unit${selectedIds.length > 1 ? "s" : ""} as Void / Available (Mock preview)`
-    );
-    setSelectedIds([]);
-    setVoidConfirmOpen(false);
-  };
-
-  const handleConfirmPutOnHold = () => {
-    setUnits((prev) =>
-      prev.map((u) =>
-        selectedIds.includes(u.id)
-          ? { ...u, status: "On Hold" as UnitOccupancyStatus }
-          : u
-      )
-    );
-    toast.success(
-      `Placed ${selectedIds.length} unit${selectedIds.length > 1 ? "s" : ""} On Hold (Mock preview)`
-    );
-    setSelectedIds([]);
-    setHoldConfirmOpen(false);
+  const handleConfirmPutOnHold = async () => {
+    if (!canWriteUnits || selectedRows.length === 0) return;
+    setIsMutating(true);
+    let updatedCount = 0;
+    let blockedCount = 0;
+    try {
+      for (const row of selectedRows) {
+        if (!canAccessBranch(row.branchId)) {
+          blockedCount += 1;
+          continue;
+        }
+        const res = await canonicalPropertiesService.updatePropertyStatus(row.id, "On Hold");
+        if (res.ok) {
+          updatedCount += 1;
+        } else {
+          blockedCount += 1;
+        }
+      }
+      if (updatedCount > 0) {
+        toast.success(
+          `Placed ${updatedCount} rentable ${
+            updatedCount === 1 ? "record" : "records"
+          } On Hold (Frontend session preview)`
+        );
+      }
+      if (blockedCount > 0) {
+        toast.warning(
+          `${blockedCount} ${
+            blockedCount === 1 ? "record requires" : "records require"
+          } manual conflict review before changing status.`
+        );
+      }
+      setSelectedIds([]);
+      setHoldConfirmOpen(false);
+    } finally {
+      setIsMutating(false);
+    }
   };
 
   const pageNumbers: (number | "ellipsis")[] = [];
-  for (let p = 1; p <= totalPages; p++) {
-    if (p === 1 || p === totalPages || (p >= safePage - 1 && p <= safePage + 1)) {
+  for (let p = 1; p <= pagination.totalPages; p++) {
+    if (
+      p === 1 ||
+      p === pagination.totalPages ||
+      (p >= pagination.safePage - 1 && p <= pagination.safePage + 1)
+    ) {
       pageNumbers.push(p);
     } else if (pageNumbers[pageNumbers.length - 1] !== "ellipsis") {
       pageNumbers.push("ellipsis");
@@ -375,25 +536,84 @@ export function UnitsView() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header: aligned icon + heading + primary gold Add Unit button */}
       <PageHeader
         title="Units & Occupancy"
-        subtitle="Manage individual units, rents, void durations, and occupancy across properties."
+        subtitle="Canonical rentable properties, HMO rooms, flats, rents, void durations, and building relationships."
         icon={<Layers className="h-5 w-5" aria-hidden="true" />}
         actions={
-          <PermissionGate permission="units:write">
-            <Button
-              type="button"
-              variant="gold"
-              onClick={() => setAddUnitOpen(true)}
-              className="h-10 px-4 font-semibold"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Unit
+          <PermissionGate permission="properties:write">
+            <Button variant="gold" asChild className="h-10 px-4 font-semibold">
+              <Link href="/properties?action=new">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Property / Room
+              </Link>
             </Button>
           </PermissionGate>
         }
       />
+
+      {/* Branch Scope Selector / Indicator (Stage 3 aligned) */}
+      <BranchScopeBar label="Branch Visibility" />
+
+      {/* Provisional & Derived Record Transparency Strip */}
+      {!loading && !error && allRows.length > 0 && statusCounts.needsReview > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[#B8955C]/35 bg-[#FAF7F0] px-4 py-3 text-xs text-[#4B443B] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[#B8955C]"
+              aria-hidden="true"
+            />
+            <p>
+              <strong className="font-semibold text-[#102541]">
+                Canonical Units View ({allRows.length} provisional{" "}
+                {allRows.length === 1 ? "record" : "records"}):
+              </strong>{" "}
+              {provisionalBreakdown.nonDerivedCount} source-backed rentable{" "}
+              {provisionalBreakdown.nonDerivedCount === 1 ? "record" : "records"}
+              {provisionalBreakdown.derivedSlotCount > 0 && (
+                <>
+                  {" "}
+                  ·{" "}
+                  <strong className="font-semibold text-[#102541]">
+                    {provisionalBreakdown.derivedSlotCount} derived HMO room{" "}
+                    {provisionalBreakdown.derivedSlotCount === 1 ? "slot" : "slots"}
+                  </strong>{" "}
+                  pending physical confirmation
+                </>
+              )}
+              {provisionalBreakdown.possibleDuplicateCount > 0 && (
+                <>
+                  {" "}
+                  · {provisionalBreakdown.possibleDuplicateCount} preserved possible duplicate{" "}
+                  {provisionalBreakdown.possibleDuplicateCount === 1 ? "record" : "records"}
+                </>
+              )}
+              {provisionalBreakdown.conflictCount > 0 && (
+                <>
+                  {" "}
+                  · {provisionalBreakdown.conflictCount} record with conflict flagged for review
+                </>
+              )}
+              .
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !appliedFilters.reviewOnly;
+              setDraftFilters((f) => ({ ...f, reviewOnly: next }));
+              setAppliedFilters((f) => ({ ...f, reviewOnly: next }));
+              setPage(1);
+            }}
+            className="shrink-0 self-start rounded-md border border-[#B8955C]/45 bg-white px-2.5 py-1 text-xs font-semibold text-[#102541] transition-colors hover:bg-[#F5F1E9] sm:self-auto cursor-pointer"
+          >
+            {appliedFilters.reviewOnly
+              ? "Show All Records"
+              : `Filter Review Items (${statusCounts.needsReview})`}
+          </button>
+        </div>
+      )}
 
       {/* Occupancy Tabs */}
       <div
@@ -401,17 +621,17 @@ export function UnitsView() {
         aria-label="Filter units by occupancy status"
         className="tabs-scroll-row gap-2 pb-0.5"
       >
-        {STATUS_PILLS.map((pill) => {
-          const active = statusPill === pill;
-          const count = tabCounts[pill];
+        {STATUS_TABS.map(({ key, label }) => {
+          const active = statusTab === key;
+          const count = statusCounts[key];
           return (
             <button
-              key={pill}
+              key={key}
               type="button"
               role="tab"
               aria-selected={active}
               onClick={() => {
-                setStatusPill(pill);
+                setStatusTab(key);
                 setPage(1);
               }}
               className={cn(
@@ -421,13 +641,11 @@ export function UnitsView() {
                   : "border-[#E5E7EB] bg-white text-[#252B35] hover:border-[#B8955C]/60 hover:bg-[#FAF8F4]"
               )}
             >
-              <span>{pill}</span>
+              <span>{label}</span>
               <span
                 className={cn(
                   "inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
-                  active
-                    ? "bg-white/15 text-white"
-                    : "bg-[#F1F3F6] text-[#64748B]"
+                  active ? "bg-white/15 text-white" : "bg-[#F1F3F6] text-[#64748B]"
                 )}
               >
                 {count}
@@ -441,41 +659,39 @@ export function UnitsView() {
       <Card className="border-[#E5E7EB] bg-white p-5 shadow-xs">
         <form
           onSubmit={handleApplyFilters}
-          className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1.2fr_1fr_1.15fr_0.8fr_0.8fr_1fr_auto] items-end"
+          className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[1.3fr_1.2fr_1fr_0.75fr_0.75fr_0.95fr_1fr_auto] items-end"
         >
           <div className="space-y-1.5">
-            <Label htmlFor="uf-prop" className="text-xs font-semibold text-[#252B35]">
-              Property
+            <Label htmlFor="uf-search" className="text-xs font-semibold text-[#252B35]">
+              Search
             </Label>
-            <select
-              id="uf-prop"
-              value={draftFilters.property}
-              onChange={(e) => setDraftFilters((f) => ({ ...f, property: e.target.value }))}
-              className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35] transition-colors hover:border-[#D1D5DB] focus:border-[#B8955C] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/25 cursor-pointer"
-            >
-              <option value="all">All Properties</option>
-              {propertyOptions.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+            <Input
+              id="uf-search"
+              placeholder="Code, address, room, tenant..."
+              value={draftFilters.searchQuery}
+              onChange={(e) =>
+                setDraftFilters((f) => ({ ...f, searchQuery: e.target.value }))
+              }
+              className="h-10 border-[#E5E7EB] text-sm text-[#252B35]"
+            />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="uf-branch" className="text-xs font-semibold text-[#252B35]">
-              Branch
+            <Label htmlFor="uf-prop" className="text-xs font-semibold text-[#252B35]">
+              Building / Property
             </Label>
             <select
-              id="uf-branch"
-              value={draftFilters.branch}
-              onChange={(e) => setDraftFilters((f) => ({ ...f, branch: e.target.value }))}
+              id="uf-prop"
+              value={effectiveDraftGroupKey}
+              onChange={(e) =>
+                setDraftFilters((f) => ({ ...f, propertyGroupKey: e.target.value }))
+              }
               className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35] transition-colors hover:border-[#D1D5DB] focus:border-[#B8955C] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/25 cursor-pointer"
             >
-              <option value="all">All Branches</option>
-              {branchOptions.map((b) => (
-                <option key={b} value={b}>
-                  {b}
+              <option value="all">All Buildings &amp; Properties</option>
+              {propertyGroupOptions.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label} ({opt.propertyCount})
                 </option>
               ))}
             </select>
@@ -489,15 +705,21 @@ export function UnitsView() {
               id="uf-occ"
               value={draftFilters.occupancyStatus}
               onChange={(e) =>
-                setDraftFilters((f) => ({ ...f, occupancyStatus: e.target.value }))
+                setDraftFilters((f) => ({
+                  ...f,
+                  occupancyStatus: e.target.value as UnitsDirectoryFilters["occupancyStatus"],
+                }))
               }
               className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35] transition-colors hover:border-[#D1D5DB] focus:border-[#B8955C] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/25 cursor-pointer"
             >
               <option value="all">All Statuses</option>
               <option value="Occupied">Occupied</option>
               <option value="Available">Available</option>
+              <option value="Reserved">Reserved</option>
               <option value="Under Maintenance">Under Maintenance</option>
               <option value="On Hold">On Hold</option>
+              <option value="Unavailable">Unavailable</option>
+              <option value="Incomplete">Incomplete</option>
             </select>
           </div>
 
@@ -548,7 +770,12 @@ export function UnitsView() {
             <select
               id="uf-void"
               value={draftFilters.voidDuration}
-              onChange={(e) => setDraftFilters((f) => ({ ...f, voidDuration: e.target.value }))}
+              onChange={(e) =>
+                setDraftFilters((f) => ({
+                  ...f,
+                  voidDuration: e.target.value as UnitsDirectoryFilters["voidDuration"],
+                }))
+              }
               className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35] transition-colors hover:border-[#D1D5DB] focus:border-[#B8955C] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/25 cursor-pointer"
             >
               <option value="any">Any Duration</option>
@@ -559,7 +786,30 @@ export function UnitsView() {
             </select>
           </div>
 
-          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3 xl:col-span-1">
+          <div className="space-y-1.5">
+            <Label htmlFor="uf-sort" className="text-xs font-semibold text-[#252B35]">
+              Sort By
+            </Label>
+            <select
+              id="uf-sort"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as UnitsDirectorySortKey);
+                setPage(1);
+              }}
+              className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35] transition-colors hover:border-[#D1D5DB] focus:border-[#B8955C] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/25 cursor-pointer"
+            >
+              <option value="code-asc">Code (A–Z)</option>
+              <option value="code-desc">Code (Z–A)</option>
+              <option value="address-asc">Address &amp; Room</option>
+              <option value="rent-desc">Highest Target Rent</option>
+              <option value="rent-asc">Lowest Target Rent</option>
+              <option value="void-desc">Longest Void</option>
+              <option value="status-asc">Occupancy Status</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-1">
             <Button
               type="submit"
               className="h-10 flex-1 xl:flex-none bg-[#102541] px-4 text-sm font-semibold text-white hover:bg-[#19365E]"
@@ -599,11 +849,11 @@ export function UnitsView() {
               type="button"
               variant={hasSelection ? "gold" : "outline"}
               size="sm"
-              disabled={!hasSelection}
+              disabled={!hasSelection || !canWriteUnits}
               onClick={handleOpenAssign}
               title={
                 hasSelection
-                  ? "Assign a tenant or council placement to selected units"
+                  ? "Assign a tenant or council placement to selected rentable records"
                   : "Select at least one unit first"
               }
               className={cn(
@@ -615,7 +865,7 @@ export function UnitsView() {
               Assign Tenant / Placement
               {hasSelection && (
                 <span className="ml-0.5 rounded-full bg-white/25 px-1.5 py-0.5 text-[11px] font-bold text-white">
-                  {selectedIds.length}
+                  {activeSelectedIds.length}
                 </span>
               )}
             </Button>
@@ -624,11 +874,11 @@ export function UnitsView() {
               type="button"
               variant="outline"
               size="sm"
-              disabled={!hasSelection}
+              disabled={!hasSelection || !canWriteUnits}
               onClick={() => setVoidConfirmOpen(true)}
               title={
                 hasSelection
-                  ? "Mark selected units as Void / Available"
+                  ? "Mark selected rentable records as Void / Available"
                   : "Select at least one unit first"
               }
               className="h-9 border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#102541] hover:bg-[#FAF8F4] sm:text-sm"
@@ -641,11 +891,11 @@ export function UnitsView() {
               type="button"
               variant="outline"
               size="sm"
-              disabled={!hasSelection}
+              disabled={!hasSelection || !canWriteUnits}
               onClick={() => setHoldConfirmOpen(true)}
               title={
                 hasSelection
-                  ? "Place selected units On Hold"
+                  ? "Place selected rentable records On Hold"
                   : "Select at least one unit first"
               }
               className="h-9 border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#102541] hover:bg-[#FAF8F4] sm:text-sm"
@@ -660,7 +910,8 @@ export function UnitsView() {
           {hasSelection ? (
             <>
               <span className="font-semibold text-[#102541]">
-                {selectedIds.length} unit{selectedIds.length === 1 ? "" : "s"} selected
+                {activeSelectedIds.length}{" "}
+                {activeSelectedIds.length === 1 ? "record" : "records"} selected
               </span>
               <button
                 type="button"
@@ -671,18 +922,26 @@ export function UnitsView() {
               </button>
             </>
           ) : (
-            <span>Select one or more units to enable bulk actions</span>
+            <span>Select one or more rentable records to enable bulk actions</span>
           )}
         </div>
       </div>
 
-      {/* Units Table Card */}
+      {/* Canonical Units Table Card */}
       <Card className="overflow-hidden border-[#E5E7EB] bg-white shadow-xs">
-        {pageUnits.length === 0 ? (
+        {loading ? (
+          <div className="p-6">
+            <LoadingSkeleton rows={6} />
+          </div>
+        ) : error ? (
+          <div className="p-6">
+            <ErrorState description={error} onRetry={loadCanonicalUnits} />
+          </div>
+        ) : pagination.items.length === 0 ? (
           <div className="p-8">
             <EmptyState
-              title="No matching units"
-              description="Try adjusting your property, branch, rent, or status filters."
+              title="No matching rentable units"
+              description="Try adjusting your search, building, rent, or occupancy status filters."
               action={
                 <Button variant="outline" size="sm" onClick={handleResetFilters}>
                   Reset Filters
@@ -694,11 +953,11 @@ export function UnitsView() {
           <div
             tabIndex={0}
             role="region"
-            aria-label="Units and occupancy table"
+            aria-label="Canonical units and occupancy table"
             className="table-scroll-region focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8955C]"
           >
-            <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-sm">
-              <caption className="sr-only">Units and occupancy listing</caption>
+            <table className="w-full min-w-[1120px] border-separate border-spacing-0 text-sm">
+              <caption className="sr-only">Canonical units and occupancy listing</caption>
               <thead>
                 <tr className="bg-[#F1F3F6]">
                   <th
@@ -723,19 +982,19 @@ export function UnitsView() {
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Unit / Room Number
+                    Code &amp; Unit / Room
                   </th>
                   <th
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Parent Property
+                    Building / Address &amp; Branch
                   </th>
                   <th
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Floor / Room Type
+                    Type &amp; Layout
                   </th>
                   <th
                     scope="col"
@@ -747,13 +1006,13 @@ export function UnitsView() {
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-right text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Current Rent Achieved
+                    Rent Achieved
                   </th>
                   <th
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-center text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Current Tenant / Council Placement
+                    Tenant / Placement
                   </th>
                   <th
                     scope="col"
@@ -765,7 +1024,7 @@ export function UnitsView() {
                     scope="col"
                     className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-center text-xs font-semibold uppercase tracking-wide text-[#252B35] whitespace-nowrap"
                   >
-                    Status
+                    Status &amp; Review
                   </th>
                   <th
                     scope="col"
@@ -776,11 +1035,14 @@ export function UnitsView() {
                 </tr>
               </thead>
               <tbody>
-                {pageUnits.map((unit) => {
-                  const selected = selectedIds.includes(unit.id);
+                {pagination.items.map((row) => {
+                  const selected = activeSelectedIds.includes(row.id);
+                  const branchDisplay = getBranchDisplayName(row.branchId, row.branchName);
+                  const unitHeadline = row.unitLabel ?? row.propertyCategory;
+
                   return (
                     <tr
-                      key={unit.id}
+                      key={row.id}
                       className={cn(
                         "bg-white transition-colors hover:bg-[#FAF8F4]",
                         selected && "bg-[#F7EFE1]/55"
@@ -790,79 +1052,216 @@ export function UnitsView() {
                         <div className="flex justify-center">
                           <Checkbox
                             checked={selected}
-                            onCheckedChange={() => toggleSelectOne(unit.id)}
-                            aria-label={`Select ${unit.unitNumber}`}
+                            onCheckedChange={() => toggleSelectOne(row.id)}
+                            aria-label={`Select ${row.code}`}
                           />
                         </div>
                       </td>
+
+                      {/* Code & Unit / Room */}
                       <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 align-middle whitespace-nowrap">
-                        <Link
-                          href={`/units/${unit.id}`}
-                          className="font-semibold text-[#102541] transition-colors hover:text-[#B8955C] hover:underline"
-                        >
-                          {unit.unitNumber}
-                        </Link>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded border border-[#E5E0D8] bg-[#FAF8F4] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#102541]">
+                              {row.code}
+                            </span>
+                            {canViewProperties ? (
+                              <Link
+                                href={`/properties/${row.id}`}
+                                className="font-semibold text-[#102541] transition-colors hover:text-[#B8955C] hover:underline"
+                              >
+                                {unitHeadline}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-[#102541]">
+                                {unitHeadline}
+                              </span>
+                            )}
+                          </div>
+                          {row.legacyUnitId && (
+                            <span className="block font-mono text-[10px] text-[#64748B]">
+                              Ref: {row.legacyUnitId}
+                            </span>
+                          )}
+                        </div>
                       </td>
+
+                      {/* Building / Address & Branch */}
                       <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 align-middle">
-                        <span
-                          title={unit.parentPropertyFull}
-                          className="block max-w-[190px] truncate font-medium text-[#252B35]"
-                        >
-                          {unit.parentProperty}
-                        </span>
+                        <div className="min-w-[200px] max-w-[260px] space-y-1">
+                          {row.buildingGroupId && row.buildingGroupName ? (
+                            <div className="flex items-center gap-1.5">
+                              {row.buildingGroupCode && (
+                                <span className="shrink-0 rounded bg-[#102541]/8 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#102541]">
+                                  {row.buildingGroupCode}
+                                </span>
+                              )}
+                              {canViewProperties ? (
+                                <Link
+                                  href={`/properties/${row.buildingGroupId}`}
+                                  title={`Open Building Overview: ${row.buildingGroupName}`}
+                                  className="truncate font-medium text-[#102541] hover:text-[#B8955C] hover:underline"
+                                >
+                                  {row.buildingGroupName}
+                                </Link>
+                              ) : (
+                                <span
+                                  title={row.buildingGroupName}
+                                  className="truncate font-medium text-[#252B35]"
+                                >
+                                  {row.buildingGroupName}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span
+                              title={row.fullAddress}
+                              className="block truncate font-medium text-[#252B35]"
+                            >
+                              {row.streetAddress}, {row.postcode}
+                            </span>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
+                            <span>{branchDisplay}</span>
+                            {row.buildingType ? (
+                              <>
+                                <span>·</span>
+                                <span>{row.buildingType}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>·</span>
+                                <span>Standalone</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 align-middle text-[#64748B] whitespace-nowrap">
-                        {unit.floorRoomType}
+
+                      {/* Type & Layout */}
+                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 align-middle whitespace-nowrap">
+                        <div className="text-xs font-medium text-[#252B35]">
+                          {row.propertyCategory}
+                        </div>
+                        <div className="text-[11px] text-[#64748B]">
+                          {row.floorRoomSummary ?? "—"}
+                        </div>
                       </td>
+
+                      {/* Target Rent */}
                       <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-right align-middle font-semibold text-[#102541] tabular-nums whitespace-nowrap">
-                        {formatCurrency(unit.targetRent)}
-                      </td>
-                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-right align-middle font-semibold tabular-nums whitespace-nowrap">
-                        {unit.currentRent !== null ? (
-                          <span className="text-[#252B35]">
-                            {formatCurrency(unit.currentRent)}
-                          </span>
+                        {row.targetRent !== null ? (
+                          formatCurrency(row.targetRent)
                         ) : (
                           <span className="font-normal text-[#64748B]">—</span>
                         )}
                       </td>
+
+                      {/* Current Rent Achieved */}
+                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-right align-middle font-semibold tabular-nums whitespace-nowrap">
+                        {row.operationalRentAchieved !== null ? (
+                          <div className="inline-flex flex-col items-end">
+                            <span className="text-[#252B35]">
+                              {formatCurrency(row.operationalRentAchieved)}
+                            </span>
+                            {row.isRentFromSessionPreview && (
+                              <span className="text-[10px] font-medium text-[#6D28D9]">
+                                Session preview
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="font-normal text-[#64748B]">—</span>
+                        )}
+                      </td>
+
+                      {/* Current Tenant / Placement */}
                       <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-center align-middle">
-                        {unit.currentTenant ? (
+                        {row.hasContradiction ? (
                           <span
-                            title={unit.currentTenant}
-                            className="mx-auto block max-w-[180px] truncate text-[#252B35]"
+                            title={row.unresolvedIssues[0]}
+                            className="inline-flex items-center rounded border border-[#FECACA] bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-semibold text-[#B91C1C]"
                           >
-                            {unit.currentTenant}
+                            Conflict — Review
                           </span>
+                        ) : row.operationalTenantName ? (
+                          <div className="mx-auto max-w-[180px]">
+                            <span
+                              title={row.operationalTenantName}
+                              className="block truncate text-[#252B35]"
+                            >
+                              {row.operationalTenantName}
+                            </span>
+                            {row.isTenantFromSessionPreview && (
+                              <span className="block text-[10px] font-medium text-[#6D28D9]">
+                                Session preview
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-[#64748B]">—</span>
                         )}
                       </td>
+
+                      {/* Void Days */}
                       <td className="border-b border-[#E5E7EB] px-3 py-3.5 text-center align-middle tabular-nums whitespace-nowrap">
-                        {unit.voidDays !== null ? (
+                        {row.operationalVoidDays !== null ? (
                           <span
                             className={cn(
                               "font-medium",
-                              unit.voidDays >= 21 ? "text-[#D97706]" : "text-[#252B35]"
+                              row.operationalVoidDays >= 21
+                                ? "text-[#D97706]"
+                                : "text-[#252B35]"
                             )}
                           >
-                            {unit.voidDays}
+                            {row.operationalVoidDays}
                           </span>
                         ) : (
                           <span className="text-[#64748B]">—</span>
                         )}
                       </td>
-                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-center align-middle whitespace-nowrap">
-                        <UnitStatusBadge status={unit.status} />
+
+                      {/* Status & Review Indicators */}
+                      <td className="border-b border-[#E5E7EB] px-3.5 py-3.5 text-center align-middle">
+                        <div className="flex flex-col items-center gap-1">
+                          <UnitStatusBadge status={row.occupancyStatus} />
+                          {row.indicators.length > 0 && (
+                            <div className="flex flex-wrap justify-center gap-1">
+                              {row.indicators.slice(0, 2).map((ind) => (
+                                <IndicatorBadge key={ind.kind} indicator={ind} />
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </td>
+
+                      {/* Actions */}
                       <td className="border-b border-[#E5E7EB] px-4 py-3.5 text-right align-middle whitespace-nowrap">
-                        <Link
-                          href={`/units/${unit.id}`}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4]"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
-                          View
-                        </Link>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {canViewProperties ? (
+                            <>
+                              <Link
+                                href={`/properties/${row.id}`}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+                              >
+                                <Eye className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                                View
+                              </Link>
+                              {row.buildingGroupId && (
+                                <Link
+                                  href={`/properties/${row.buildingGroupId}`}
+                                  title={`Open parent building (${row.buildingGroupCode ?? row.buildingGroupId})`}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#64748B] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] hover:text-[#102541]"
+                                  aria-label={`Open parent building for ${row.code}`}
+                                >
+                                  <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </Link>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-xs text-[#64748B]">Restricted</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -871,259 +1270,173 @@ export function UnitsView() {
             </table>
           </div>
         )}
+
+        {/* Pagination Footer (10 rows per page) */}
+        {!loading && !error && pagination.totalItems > 0 && (
+          <div className="flex flex-col gap-3 border-t border-[#E5E7EB] bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-[#64748B]">
+              Showing{" "}
+              <span className="font-semibold text-[#252B35]">
+                {pagination.startIndex + 1}
+              </span>{" "}
+              to{" "}
+              <span className="font-semibold text-[#252B35]">{pagination.endIndex}</span> of{" "}
+              <span className="font-semibold text-[#252B35]">{pagination.totalItems}</span>{" "}
+              provisional rentable {pagination.totalItems === 1 ? "record" : "records"}
+            </p>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pagination.safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-8 border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Previous
+              </Button>
+
+              {pageNumbers.map((item, idx) =>
+                item === "ellipsis" ? (
+                  <span
+                    key={`el-${idx}`}
+                    className="px-1.5 text-xs text-[#64748B]"
+                    aria-hidden="true"
+                  >
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setPage(item)}
+                    aria-current={item === pagination.safePage ? "page" : undefined}
+                    className={cn(
+                      "inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-xs font-semibold transition-colors cursor-pointer",
+                      item === pagination.safePage
+                        ? "bg-[#102541] text-white"
+                        : "border border-[#E5E7EB] bg-white text-[#252B35] hover:bg-[#FAF8F4]"
+                    )}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pagination.safePage >= pagination.totalPages}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                className="h-8 border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#102541]"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
-      {/* Footer Summary & Pagination */}
-      <div className="flex flex-col items-center justify-between gap-3 pt-1 sm:flex-row">
-        <p className="text-sm text-[#64748B]">
-          Showing{" "}
-          <strong className="font-semibold text-[#252B35]">
-            {filteredUnits.length === 0 ? 0 : startIndex + 1}–
-            {Math.min(startIndex + PAGE_SIZE, filteredUnits.length)}
-          </strong>{" "}
-          of <strong className="font-semibold text-[#252B35]">{filteredUnits.length}</strong>{" "}
-          {filteredUnits.length === 1 ? "unit" : "units"}
-        </p>
+      {/* Bulk Assign Tenant / Placement Dialog */}
+      {canWriteUnits && (
+        <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Assign Tenant / Council Placement</DialogTitle>
+              <DialogDescription>
+                Assign a tenant or council placement to:{" "}
+                <span className="font-medium text-[#252B35]">{selectedUnitLabels}</span>
+              </DialogDescription>
+            </DialogHeader>
 
-        <nav aria-label="Units pagination" className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#252B35] transition-colors hover:bg-[#FAF8F4] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Previous
-          </button>
-
-          {pageNumbers.map((item, idx) =>
-            item === "ellipsis" ? (
-              <span key={`el-${idx}`} className="px-1.5 text-xs text-[#64748B]">
-                ...
-              </span>
-            ) : (
-              <button
-                key={item}
-                type="button"
-                aria-current={item === safePage ? "page" : undefined}
-                onClick={() => setPage(item)}
-                className={cn(
-                  "inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-xs font-semibold transition-colors cursor-pointer",
-                  item === safePage
-                    ? "bg-[#102541] text-white shadow-xs"
-                    : "border border-[#E5E7EB] bg-white text-[#252B35] hover:border-[#B8955C]/60 hover:bg-[#FAF8F4]"
-                )}
-              >
-                {item}
-              </button>
-            )
-          )}
-
-          <button
-            type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#252B35] transition-colors hover:bg-[#FAF8F4] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-          >
-            Next
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </nav>
-      </div>
-
-      {/* Add Unit Modal */}
-      <Dialog open={addUnitOpen} onOpenChange={setAddUnitOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="text-[#102541]">Add Unit</DialogTitle>
-            <DialogDescription>
-              Create a new rentable unit or room under an existing property.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={addUnitForm.handleSubmit(handleAddUnitSubmit)} className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <form
+              onSubmit={assignForm.handleSubmit(handleAssignSubmit)}
+              className="space-y-4"
+            >
               <div className="space-y-1.5">
-                <Label htmlFor="au-number">
-                  Unit / Room Number <span className="text-[#DC2626]">*</span>
-                </Label>
+                <Label htmlFor="bu-tenant">Tenant or Council Placement Name</Label>
                 <Input
-                  id="au-number"
-                  placeholder="e.g. Unit 26"
-                  {...addUnitForm.register("unitNumber")}
+                  id="bu-tenant"
+                  placeholder="e.g. Sarah Jones or LB Newham Placement"
+                  {...assignForm.register("tenantName")}
                 />
-                {addUnitForm.formState.errors.unitNumber && (
+                {assignForm.formState.errors.tenantName && (
                   <p className="text-xs text-[#DC2626]">
-                    {addUnitForm.formState.errors.unitNumber.message}
+                    {assignForm.formState.errors.tenantName.message}
                   </p>
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="au-layout">
-                  Floor / Room Type <span className="text-[#DC2626]">*</span>
-                </Label>
-                <Input
-                  id="au-layout"
-                  placeholder="e.g. 1st Floor / 1-Bed"
-                  {...addUnitForm.register("floorRoomType")}
-                />
-                {addUnitForm.formState.errors.floorRoomType && (
-                  <p className="text-xs text-[#DC2626]">
-                    {addUnitForm.formState.errors.floorRoomType.message}
-                  </p>
-                )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="bu-type">Tenancy Type</Label>
+                  <select
+                    id="bu-type"
+                    className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35]"
+                    {...assignForm.register("tenancyType")}
+                  >
+                    <option value="Private Tenant">Private Tenant</option>
+                    <option value="Council Placement">Council Placement</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="bu-rent">Monthly Rent (£)</Label>
+                  <Input
+                    id="bu-rent"
+                    type="number"
+                    min={1}
+                    {...assignForm.register("currentRent")}
+                  />
+                  {assignForm.formState.errors.currentRent && (
+                    <p className="text-xs text-[#DC2626]">
+                      {assignForm.formState.errors.currentRent.message}
+                    </p>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="au-prop">Parent Property</Label>
-                <select
-                  id="au-prop"
-                  className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35]"
-                  {...addUnitForm.register("parentProperty")}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setAssignOpen(false)}
                 >
-                  {propertyOptions.map((prop) => (
-                    <option key={prop} value={prop}>
-                      {prop}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="gold" disabled={isMutating}>
+                  {isMutating ? "Assigning..." : "Confirm Assignment"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
-              <div className="space-y-1.5">
-                <Label htmlFor="au-branch">Branch</Label>
-                <select
-                  id="au-branch"
-                  className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35]"
-                  {...addUnitForm.register("branchName")}
-                >
-                  {branchOptions.map((br) => (
-                    <option key={br} value={br}>
-                      {br}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="au-rent">
-                  Target Monthly Rent (£) <span className="text-[#DC2626]">*</span>
-                </Label>
-                <Input
-                  id="au-rent"
-                  type="number"
-                  min={100}
-                  {...addUnitForm.register("targetRent")}
-                />
-                {addUnitForm.formState.errors.targetRent && (
-                  <p className="text-xs text-[#DC2626]">
-                    {addUnitForm.formState.errors.targetRent.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="au-status">Initial Status</Label>
-                <select
-                  id="au-status"
-                  className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35]"
-                  {...addUnitForm.register("status")}
-                >
-                  <option value="Available">Available</option>
-                  <option value="Occupied">Occupied</option>
-                  <option value="Under Maintenance">Under Maintenance</option>
-                  <option value="On Hold">On Hold</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="au-notes">Notes (Optional)</Label>
-                <Textarea
-                  id="au-notes"
-                  rows={2}
-                  placeholder="Unit refurbishment status, furnishing details, or access notes..."
-                  {...addUnitForm.register("notes")}
-                />
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setAddUnitOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="gold">
-                Save Unit
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Bulk Assign Tenant / Placement Modal */}
-      <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-[#102541]">Assign Tenant / Placement</DialogTitle>
-            <DialogDescription>
-              Assigning to: <span className="font-medium text-[#102541]">{selectedUnitLabels}</span>
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={assignForm.handleSubmit(handleAssignSubmit)} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="bu-tenant">Tenant / Placement Name</Label>
-              <Input
-                id="bu-tenant"
-                placeholder="e.g. Sarah Jones or Council Placement"
-                {...assignForm.register("tenantName")}
-              />
-              {assignForm.formState.errors.tenantName && (
-                <p className="text-xs text-[#DC2626]">
-                  {assignForm.formState.errors.tenantName.message}
-                </p>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="bu-type">Tenancy Type</Label>
-                <select
-                  id="bu-type"
-                  className="flex h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#252B35]"
-                  {...assignForm.register("tenancyType")}
-                >
-                  <option value="Private Tenant">Private Tenant</option>
-                  <option value="Council Placement">Council Placement</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="bu-rent">Monthly Rent (£)</Label>
-                <Input id="bu-rent" type="number" min={1} {...assignForm.register("currentRent")} />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setAssignOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="gold">
-                Assign
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
+      {/* Bulk Mark Void Confirmation */}
       <ConfirmDialog
         open={voidConfirmOpen}
         onOpenChange={setVoidConfirmOpen}
-        title="Mark Selected Units as Void?"
-        description={`This clears the active tenancy and marks ${selectedUnitLabels} as Available / Void in mock preview mode.`}
+        title="Mark Selected Records as Void?"
+        description={`This will mark ${activeSelectedIds.length} selected rentable ${
+          activeSelectedIds.length === 1 ? "record" : "records"
+        } as Available / Void in frontend session preview state. Records with unresolved conflicts require manual review on Property Details.`}
         confirmLabel="Mark Void"
         onConfirm={handleConfirmMarkVoid}
       />
 
+      {/* Bulk Put on Hold Confirmation */}
       <ConfirmDialog
         open={holdConfirmOpen}
         onOpenChange={setHoldConfirmOpen}
-        title="Put Selected Units on Hold?"
-        description={`This updates ${selectedUnitLabels} to On Hold status in mock preview mode.`}
+        title="Place Selected Records On Hold?"
+        description={`This will set ${activeSelectedIds.length} selected rentable ${
+          activeSelectedIds.length === 1 ? "record" : "records"
+        } to On Hold status in frontend session preview state.`}
         confirmLabel="Put on Hold"
         onConfirm={handleConfirmPutOnHold}
       />

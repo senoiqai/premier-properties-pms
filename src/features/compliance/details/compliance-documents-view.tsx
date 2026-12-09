@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Download, Eye, FileText, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { PermissionGate } from "@/components/shared/permission-gate";
 import {
   DocumentPreviewDialog,
   type PreviewDocumentData,
@@ -64,15 +65,17 @@ export function ComplianceDocumentsView({ recordId }: { recordId: string }) {
           </p>
         </div>
 
-        <Button
-          asChild
-          className="h-10 rounded-lg bg-[#0D203B] px-4 text-sm font-medium text-white hover:bg-[#17335C]"
-        >
-          <Link href={`/compliance/${record.id}/replace`}>
-            <Upload className="h-4 w-4" aria-hidden="true" />
-            Upload Replacement
-          </Link>
-        </Button>
+        <PermissionGate permission="compliance:write">
+          <Button
+            asChild
+            className="h-10 rounded-lg bg-[#0D203B] px-4 text-sm font-medium text-white hover:bg-[#17335C]"
+          >
+            <Link href={`/compliance/${record.id}/replace`}>
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              Upload Replacement
+            </Link>
+          </Button>
+        </PermissionGate>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-[#EEF0F4]">

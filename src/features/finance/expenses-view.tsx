@@ -39,6 +39,7 @@ import {
   exportRowsToCsv,
   triggerMockPdfDownload,
 } from "@/features/properties/shared/download-helper";
+import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
   FinanceNavTabs,
   FinanceStatusBadge,
@@ -810,14 +811,16 @@ export function ExpensesView() {
                 <div className="flex items-center justify-between py-2.5">
                   <dt className="text-[#666666]">Property / Unit</dt>
                   <dd className="font-medium text-[#0D203B]">
-                    <Link
-                      href={`/properties/${viewingExpense.propertyId}`}
+                    <SafePropertyLink
+                      reference={{ propertyName: viewingExpense.propertyName }}
+                      showUnlinkedBadge
                       className="hover:underline"
+                      unresolvedClassName="justify-end font-medium text-[#252B35]"
                     >
                       {viewingExpense.unitName
                         ? `${viewingExpense.propertyName} / ${viewingExpense.unitName}`
                         : viewingExpense.propertyName}
-                    </Link>
+                    </SafePropertyLink>
                   </dd>
                 </div>
                 <div className="flex items-center justify-between py-2.5">
