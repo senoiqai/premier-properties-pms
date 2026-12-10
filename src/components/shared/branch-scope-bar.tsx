@@ -2,6 +2,13 @@
 
 import React from "react";
 import { Building2, Lock } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useBranch } from "@/hooks/use-branch";
 import { getBranchDisplayName } from "@/lib/branch-display";
 import { cn } from "@/lib/utils";
@@ -9,6 +16,8 @@ import { cn } from "@/lib/utils";
 interface BranchScopeBarProps {
   /** Optional label prefix displayed on the left of the selector bar. */
   label?: string;
+  /** Visual selector style for cross-branch users. Defaults to "buttons". */
+  variant?: "buttons" | "dropdown";
   className?: string;
 }
 
@@ -22,6 +31,7 @@ interface BranchScopeBarProps {
  */
 export function BranchScopeBar({
   label = "Branch Scope",
+  variant = "buttons",
   className,
 }: BranchScopeBarProps) {
   const {
@@ -54,49 +64,80 @@ export function BranchScopeBar({
           No branch assigned
         </span>
       ) : canAccessAllBranches ? (
-        <div
-          role="group"
-          aria-label="Select branch scope"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          <button
-            type="button"
-            aria-pressed={activeBranchId === "all"}
-            onClick={() => setActiveBranchId("all")}
-            className={cn(
-              "inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
-              activeBranchId === "all"
-                ? "bg-[#102541] text-white shadow-xs"
-                : "border border-[#E5E0D8] bg-[#FAF8F4] text-[#252B35] hover:border-[#B8955C] hover:text-[#102541]"
-            )}
-          >
-            All Branches
-          </button>
-
-          {accessibleBranches.map((branch) => {
-            const isSelected = activeBranchId === branch.id;
-            return (
-              <button
-                key={branch.id}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => setActiveBranchId(branch.id)}
-                className={cn(
-                  "inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
-                  isSelected
-                    ? "bg-[#102541] text-white shadow-xs"
-                    : "border border-[#E5E0D8] bg-[#FAF8F4] text-[#252B35] hover:border-[#B8955C] hover:text-[#102541]"
-                )}
+        variant === "dropdown" ? (
+          <div className="w-full sm:w-auto sm:min-w-[250px]">
+            <Select
+              value={activeBranchId}
+              disabled={isLoading && accessibleBranches.length === 0}
+              onValueChange={(value) => setActiveBranchId(value)}
+            >
+              <SelectTrigger
+                aria-label="Select branch view"
+                className="h-9 w-full border-[#DCD6CC] bg-[#FAF8F4] text-xs font-semibold text-[#102541] hover:border-[#B8955C] focus:border-[#102541] focus:bg-white focus:ring-[#B8955C]/30"
               >
-                {getBranchDisplayName(branch.id, branch.name)}
-              </button>
-            );
-          })}
+                <SelectValue placeholder="All Branches" />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all" className="text-xs font-medium">
+                  All Branches
+                </SelectItem>
+                {accessibleBranches.map((branch) => (
+                  <SelectItem
+                    key={branch.id}
+                    value={branch.id}
+                    className="text-xs font-medium"
+                  >
+                    {getBranchDisplayName(branch.id, branch.name)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : (
+          <div
+            role="group"
+            aria-label="Select branch scope"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={activeBranchId === "all"}
+              onClick={() => setActiveBranchId("all")}
+              className={cn(
+                "inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                activeBranchId === "all"
+                  ? "bg-[#102541] text-white shadow-xs"
+                  : "border border-[#E5E0D8] bg-[#FAF8F4] text-[#252B35] hover:border-[#B8955C] hover:text-[#102541]"
+              )}
+            >
+              All Branches
+            </button>
 
-          {isLoading && accessibleBranches.length === 0 && (
-            <span className="px-2 text-xs text-[#64748B]">Loading branches…</span>
-          )}
-        </div>
+            {accessibleBranches.map((branch) => {
+              const isSelected = activeBranchId === branch.id;
+              return (
+                <button
+                  key={branch.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setActiveBranchId(branch.id)}
+                  className={cn(
+                    "inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                    isSelected
+                      ? "bg-[#102541] text-white shadow-xs"
+                      : "border border-[#E5E0D8] bg-[#FAF8F4] text-[#252B35] hover:border-[#B8955C] hover:text-[#102541]"
+                  )}
+                >
+                  {getBranchDisplayName(branch.id, branch.name)}
+                </button>
+              );
+            })}
+
+            {isLoading && accessibleBranches.length === 0 && (
+              <span className="px-2 text-xs text-[#64748B]">Loading branches…</span>
+            )}
+          </div>
+        )
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <span

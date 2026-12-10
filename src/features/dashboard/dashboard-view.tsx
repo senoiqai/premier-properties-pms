@@ -134,7 +134,7 @@ export function DashboardView() {
       </div>
 
       {/* Branch Selector below Welcome Header */}
-      <BranchScopeBar label="Branch View" />
+      <BranchScopeBar label="Branch View" variant="dropdown" />
 
       {!hasBranchAssignment ? (
         <Card className="p-8 text-center">
