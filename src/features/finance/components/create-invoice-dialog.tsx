@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Building2,
@@ -9,6 +9,7 @@ import {
   Landmark,
   Loader2,
   Plus,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,19 @@ interface CreateInvoiceDialogProps {
   onCreated?: (invoice: CreatedInvoiceRecord) => void;
 }
 
+interface LineItemDraft {
+  id: string;
+  description: string;
+  quantity: string;
+  unitPrice: string;
+}
+
+interface LineItemError {
+  description?: string;
+  quantity?: string;
+  unitPrice?: string;
+}
+
 type FieldErrors = Partial<
   Record<
     | "invoiceDate"
@@ -53,9 +67,6 @@ type FieldErrors = Partial<
     | "reference"
     | "recipientName"
     | "recipientAddress"
-    | "description"
-    | "quantity"
-    | "unitPrice"
     | "dueDate"
     | "savedBankAccountId"
     | "customAccountName"
@@ -80,6 +91,16 @@ function addDaysIso(isoDate: string, days: number): string {
 function generateSuggestedReference(existingCount: number): string {
   const year = new Date().getFullYear();
   return `INV-${year}-${String(1401 + existingCount).padStart(4, "0")}`;
+}
+
+function calcLineItemAmount(quantityRaw: string, unitPriceRaw: string): number {
+  const qty = Number(quantityRaw);
+  const price = Number(unitPriceRaw);
+  if (!quantityRaw.trim() || !unitPriceRaw.trim()) return 0;
+  if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price <= 0) {
+    return 0;
+  }
+  return roundCurrency(qty * price);
 }
 
 export function CreateInvoiceDialog({
@@ -128,6 +149,17 @@ export function CreateInvoiceDialog({
     return [...source].sort((a, b) => a.code.localeCompare(b.code));
   }, [allProperties, activeBranchId, canAccessBranch]);
 
+  const itemSeqRef = useRef(1);
+  const createEmptyItem = (): LineItemDraft => {
+    itemSeqRef.current += 1;
+    return {
+      id: `line-item-${itemSeqRef.current}`,
+      description: "",
+      quantity: "1",
+      unitPrice: "",
+    };
+  };
+
   const initialDate = todayIso();
   const [invoiceDate, setInvoiceDate] = useState(initialDate);
   const [dueDate, setDueDate] = useState(addDaysIso(initialDate, 14));
@@ -137,9 +169,9 @@ export function CreateInvoiceDialog({
   );
   const [recipientName, setRecipientName] = useState("");
   const [recipientAddress, setRecipientAddress] = useState("");
-  const [description, setDescription] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [unitPrice, setUnitPrice] = useState("");
+  const [lineItems, setLineItems] = useState<LineItemDraft[]>([
+    { id: "line-item-1", description: "", quantity: "1", unitPrice: "" },
+  ]);
 
   // Bank details state
   const [bankMode, setBankMode] = useState<"saved" | "custom">("saved");
@@ -154,6 +186,7 @@ export function CreateInvoiceDialog({
   const [saveCustomBankForSession, setSaveCustomBankForSession] = useState(false);
 
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [itemErrors, setItemErrors] = useState<Record<string, LineItemError>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -162,7 +195,6 @@ export function CreateInvoiceDialog({
     [availableProperties, propertyId]
   );
 
-  // Branch branding automatically derived from the selected property (or active branch fallback)
   const resolvedBrand = useMemo(() => {
     if (selectedProperty) {
       return getInvoiceBranchBrand(selectedProperty.branchId, selectedProperty.branchName);
@@ -178,19 +210,17 @@ export function CreateInvoiceDialog({
     [savedBankAccounts, savedBankAccountId]
   );
 
-  const parsedQty = Number(quantity);
-  const parsedUnitPrice = Number(unitPrice);
-  const calculatedTotal = useMemo(() => {
-    if (
-      !Number.isFinite(parsedQty) ||
-      !Number.isFinite(parsedUnitPrice) ||
-      parsedQty <= 0 ||
-      parsedUnitPrice <= 0
-    ) {
-      return 0;
-    }
-    return roundCurrency(parsedQty * parsedUnitPrice);
-  }, [parsedQty, parsedUnitPrice]);
+  const calculatedSubtotal = useMemo(
+    () =>
+      roundCurrency(
+        lineItems.reduce(
+          (sum, item) => sum + calcLineItemAmount(item.quantity, item.unitPrice),
+          0
+        )
+      ),
+    [lineItems]
+  );
+  const calculatedTotal = calculatedSubtotal;
 
   const resetForm = (nextCount: number) => {
     const today = todayIso();
@@ -200,9 +230,7 @@ export function CreateInvoiceDialog({
     setReference(generateSuggestedReference(nextCount));
     setRecipientName("");
     setRecipientAddress("");
-    setDescription("");
-    setQuantity("1");
-    setUnitPrice("");
+    setLineItems([createEmptyItem()]);
     setBankMode("saved");
     setSavedBankAccountId(savedBankAccounts[0]?.id ?? "");
     setCustomAccountName("");
@@ -212,6 +240,7 @@ export function CreateInvoiceDialog({
     setCustomPaymentNote("");
     setSaveCustomBankForSession(false);
     setErrors({});
+    setItemErrors({});
     setFormError(null);
   };
 
@@ -219,7 +248,6 @@ export function CreateInvoiceDialog({
     setPropertyId(nextPropertyId);
     setErrors((prev) => ({ ...prev, propertyId: undefined }));
 
-    // Auto-match saved bank account to the selected property's branch when in saved mode
     const prop = availableProperties.find((p) => p.id === nextPropertyId);
     if (prop && bankMode === "saved") {
       const branchId = resolveInvoiceBranchId(prop.branchId, prop.branchName);
@@ -230,8 +258,41 @@ export function CreateInvoiceDialog({
     }
   };
 
-  const validate = (): FieldErrors => {
+  const handleUpdateLineItem = (
+    itemId: string,
+    field: "description" | "quantity" | "unitPrice",
+    value: string
+  ) => {
+    setLineItems((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, [field]: value } : item))
+    );
+    setItemErrors((prev) => {
+      if (!prev[itemId]?.[field]) return prev;
+      return {
+        ...prev,
+        [itemId]: { ...prev[itemId], [field]: undefined },
+      };
+    });
+  };
+
+  const handleAddLineItem = () => {
+    setLineItems((prev) => [...prev, createEmptyItem()]);
+  };
+
+  const handleRemoveLineItem = (itemId: string) => {
+    if (lineItems.length <= 1) return;
+    setLineItems((prev) => prev.filter((item) => item.id !== itemId));
+    setItemErrors((prev) => {
+      if (!prev[itemId]) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  };
+
+  const validate = (): { fieldErrors: FieldErrors; lineItemErrors: Record<string, LineItemError> } => {
     const next: FieldErrors = {};
+    const nextItems: Record<string, LineItemError> = {};
 
     if (!invoiceDate.trim()) {
       next.invoiceDate = "Invoice date is required.";
@@ -250,19 +311,28 @@ export function CreateInvoiceDialog({
     if (!recipientAddress.trim()) {
       next.recipientAddress = "Recipient address (Invoice To – Address) is required.";
     }
-    if (!description.trim()) {
-      next.description = "Invoice description is required.";
-    }
-    if (!quantity.trim() || !Number.isFinite(parsedQty) || parsedQty <= 0) {
-      next.quantity = "Enter a valid positive quantity greater than 0.";
-    }
-    if (!unitPrice.trim() || !Number.isFinite(parsedUnitPrice) || parsedUnitPrice <= 0) {
-      next.unitPrice = "Enter a valid positive unit price in GBP.";
-    }
     if (!dueDate.trim()) {
       next.dueDate = "Due date is required.";
     } else if (invoiceDate && dueDate < invoiceDate) {
       next.dueDate = "Due date cannot be earlier than the invoice date.";
+    }
+
+    for (const item of lineItems) {
+      const rowErr: LineItemError = {};
+      if (!item.description.trim()) {
+        rowErr.description = "Description is required.";
+      }
+      const qty = Number(item.quantity);
+      if (!item.quantity.trim() || !Number.isFinite(qty) || qty <= 0) {
+        rowErr.quantity = "Enter a positive quantity.";
+      }
+      const price = Number(item.unitPrice);
+      if (!item.unitPrice.trim() || !Number.isFinite(price) || price <= 0) {
+        rowErr.unitPrice = "Enter a positive GBP price.";
+      }
+      if (rowErr.description || rowErr.quantity || rowErr.unitPrice) {
+        nextItems[item.id] = rowErr;
+      }
     }
 
     if (bankMode === "saved") {
@@ -286,18 +356,23 @@ export function CreateInvoiceDialog({
       }
     }
 
-    return next;
+    return { fieldErrors: next, lineItemErrors: nextItems };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
 
-    const validationErrors = validate();
-    setErrors(validationErrors);
+    const { fieldErrors, lineItemErrors } = validate();
+    setErrors(fieldErrors);
+    setItemErrors(lineItemErrors);
     setFormError(null);
 
-    if (Object.keys(validationErrors).length > 0 || !selectedProperty) {
+    if (
+      Object.keys(fieldErrors).length > 0 ||
+      Object.keys(lineItemErrors).length > 0 ||
+      !selectedProperty
+    ) {
       setFormError("Please review and complete all required fields highlighted below.");
       return;
     }
@@ -340,9 +415,11 @@ export function CreateInvoiceDialog({
         reference: reference.trim(),
         recipientName: recipientName.trim(),
         recipientAddress: recipientAddress.trim(),
-        description: description.trim(),
-        quantity: parsedQty,
-        unitPrice: parsedUnitPrice,
+        items: lineItems.map((item) => ({
+          description: item.description.trim(),
+          quantity: Number(item.quantity),
+          unitPrice: Number(item.unitPrice),
+        })),
         bankDetails,
         saveCustomBankForSession,
       });
@@ -352,7 +429,6 @@ export function CreateInvoiceDialog({
         return;
       }
 
-      // Immediately generate and download the branch-branded PDF invoice
       const filename = downloadBrandedInvoicePdf(result.invoice);
       toast.success(
         result.invoice.persistenceMode === "api"
@@ -377,6 +453,7 @@ export function CreateInvoiceDialog({
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !isSaving) {
           setErrors({});
+          setItemErrors({});
           setFormError(null);
         }
         if (nextOpen) {
@@ -389,7 +466,7 @@ export function CreateInvoiceDialog({
         onOpenChange(nextOpen);
       }}
     >
-      <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto p-0">
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto p-0">
         {/* Navy & Gold Header */}
         <DialogHeader className="border-b border-[#E5E0D8] bg-[#102541] px-6 py-5 text-white">
           <div className="flex items-center gap-2.5">
@@ -401,7 +478,8 @@ export function CreateInvoiceDialog({
                 Create Invoice
               </DialogTitle>
               <DialogDescription className="mt-0.5 text-xs text-white/75">
-                Generate a branch-branded GBP invoice and downloadable PDF.
+                Generate a branch-branded GBP invoice with one or more line items and downloadable
+                PDF.
               </DialogDescription>
             </div>
           </div>
@@ -582,98 +660,201 @@ export function CreateInvoiceDialog({
             </div>
           </div>
 
-          {/* Row 4: Description */}
-          <div className="space-y-1.5">
-            <Label htmlFor="inv-description" className="text-xs font-semibold text-[#1E242E]">
-              Description <span className="text-red-600">*</span>
-            </Label>
-            <Textarea
-              id="inv-description"
-              rows={3}
-              placeholder="Describe the rent charge, management service, or works being invoiced…"
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                setErrors((prev) => ({ ...prev, description: undefined }));
-              }}
-              aria-invalid={Boolean(errors.description)}
-            />
-            {errors.description && (
-              <p className="text-xs text-red-600">{errors.description}</p>
-            )}
-          </div>
-
-          {/* Row 5: Quantity, Unit Price / Cost, Total Price (GBP) */}
-          <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4] p-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="inv-quantity" className="text-xs font-semibold text-[#1E242E]">
-                Quantity <span className="text-red-600">*</span>
-              </Label>
-              <Input
-                id="inv-quantity"
-                type="number"
-                min="0.01"
-                step="any"
-                placeholder="1"
-                value={quantity}
-                onChange={(e) => {
-                  setQuantity(e.target.value);
-                  setErrors((prev) => ({ ...prev, quantity: undefined }));
-                }}
-                aria-invalid={Boolean(errors.quantity)}
-              />
-              {errors.quantity && (
-                <p className="text-xs text-red-600">{errors.quantity}</p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="inv-unit-price" className="text-xs font-semibold text-[#1E242E]">
-                Unit Price / Cost (GBP) <span className="text-red-600">*</span>
-              </Label>
-              <div className="relative">
-                <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm font-semibold text-[#64748B]">
-                  £
-                </span>
-                <Input
-                  id="inv-unit-price"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  placeholder="0.00"
-                  className="pl-7"
-                  value={unitPrice}
-                  onChange={(e) => {
-                    setUnitPrice(e.target.value);
-                    setErrors((prev) => ({ ...prev, unitPrice: undefined }));
-                  }}
-                  aria-invalid={Boolean(errors.unitPrice)}
-                />
+          {/* Row 4: Dynamic Invoice Line Items Section */}
+          <div className="space-y-3 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-[#102541]">
+                  Invoice Line Items <span className="text-red-600">*</span>
+                </h3>
+                <p className="text-[11px] text-[#64748B]">
+                  Add one or more billable items. Line amounts and invoice total update
+                  automatically.
+                </p>
               </div>
-              {errors.unitPrice && (
-                <p className="text-xs text-red-600">{errors.unitPrice}</p>
-              )}
+              <span className="rounded-full border border-[#E5E0D8] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#102541]">
+                {lineItems.length} {lineItems.length === 1 ? "item" : "items"}
+              </span>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="inv-total-price" className="text-xs font-semibold text-[#1E242E]">
-                Total Price (GBP)
-              </Label>
-              <div
-                id="inv-total-price"
-                aria-live="polite"
-                className="flex h-10 items-center justify-between rounded-lg border border-[#102541]/25 bg-[#102541] px-3.5 text-sm font-bold text-white tabular-nums"
+            {/* Desktop Column Labels */}
+            <div className="hidden grid-cols-12 gap-2.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[#64748B] sm:grid">
+              <div className="col-span-5">Description *</div>
+              <div className="col-span-2">Quantity *</div>
+              <div className="col-span-2">Unit Price (£) *</div>
+              <div className="col-span-2 text-right">Amount (£)</div>
+              <div className="col-span-1 text-center">Remove</div>
+            </div>
+
+            {/* Line Item Rows */}
+            <div className="space-y-2.5">
+              {lineItems.map((item, idx) => {
+                const rowErr = itemErrors[item.id] ?? {};
+                const rowAmount = calcLineItemAmount(item.quantity, item.unitPrice);
+                const disableRemove = lineItems.length <= 1;
+
+                return (
+                  <div
+                    key={item.id}
+                    data-line-item-row={idx + 1}
+                    className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#E5E0D8] bg-white p-3 sm:grid-cols-12 sm:items-start sm:p-2.5"
+                  >
+                    {/* Description */}
+                    <div className="space-y-1 sm:col-span-5">
+                      <Label
+                        htmlFor={`inv-item-desc-${item.id}`}
+                        className="text-xs font-semibold text-[#1E242E] sm:sr-only"
+                      >
+                        Item {idx + 1} Description *
+                      </Label>
+                      <Input
+                        id={`inv-item-desc-${item.id}`}
+                        type="text"
+                        placeholder="Enter description (e.g. Property inspection)"
+                        value={item.description}
+                        onChange={(e) =>
+                          handleUpdateLineItem(item.id, "description", e.target.value)
+                        }
+                        aria-label={`Line item ${idx + 1} description`}
+                        aria-invalid={Boolean(rowErr.description)}
+                      />
+                      {rowErr.description && (
+                        <p className="text-[11px] text-red-600">{rowErr.description}</p>
+                      )}
+                    </div>
+
+                    {/* Quantity */}
+                    <div className="space-y-1 sm:col-span-2">
+                      <Label
+                        htmlFor={`inv-item-qty-${item.id}`}
+                        className="text-xs font-semibold text-[#1E242E] sm:sr-only"
+                      >
+                        Item {idx + 1} Quantity *
+                      </Label>
+                      <Input
+                        id={`inv-item-qty-${item.id}`}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        placeholder="1"
+                        value={item.quantity}
+                        onChange={(e) =>
+                          handleUpdateLineItem(item.id, "quantity", e.target.value)
+                        }
+                        aria-label={`Line item ${idx + 1} quantity`}
+                        aria-invalid={Boolean(rowErr.quantity)}
+                      />
+                      {rowErr.quantity && (
+                        <p className="text-[11px] text-red-600">{rowErr.quantity}</p>
+                      )}
+                    </div>
+
+                    {/* Unit Price (£) */}
+                    <div className="space-y-1 sm:col-span-2">
+                      <Label
+                        htmlFor={`inv-item-price-${item.id}`}
+                        className="text-xs font-semibold text-[#1E242E] sm:sr-only"
+                      >
+                        Item {idx + 1} Unit Price (£) *
+                      </Label>
+                      <div className="relative">
+                        <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-semibold text-[#64748B]">
+                          £
+                        </span>
+                        <Input
+                          id={`inv-item-price-${item.id}`}
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          placeholder="0.00"
+                          className="pl-6"
+                          value={item.unitPrice}
+                          onChange={(e) =>
+                            handleUpdateLineItem(item.id, "unitPrice", e.target.value)
+                          }
+                          aria-label={`Line item ${idx + 1} unit price`}
+                          aria-invalid={Boolean(rowErr.unitPrice)}
+                        />
+                      </div>
+                      {rowErr.unitPrice && (
+                        <p className="text-[11px] text-red-600">{rowErr.unitPrice}</p>
+                      )}
+                    </div>
+
+                    {/* Calculated Amount (£) */}
+                    <div className="flex items-center justify-between sm:col-span-2 sm:flex-col sm:items-end sm:justify-center">
+                      <span className="text-xs font-semibold text-[#64748B] sm:sr-only">
+                        Amount (£)
+                      </span>
+                      <div
+                        data-line-item-amount={idx + 1}
+                        className="flex h-10 items-center font-semibold text-[#102541] tabular-nums text-sm"
+                      >
+                        {formatInvoiceGbp(rowAmount)}
+                      </div>
+                    </div>
+
+                    {/* Remove Button */}
+                    <div className="flex items-center justify-end sm:col-span-1 sm:justify-center">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={disableRemove}
+                        onClick={() => handleRemoveLineItem(item.id)}
+                        title={
+                          disableRemove
+                            ? "At least one line item is required"
+                            : `Remove line item ${idx + 1}`
+                        }
+                        aria-label={`Remove line item ${idx + 1}`}
+                        className={cn(
+                          "h-10 w-10 p-0",
+                          disableRemove
+                            ? "border-[#E5E7EB] text-[#9CA3AF] cursor-not-allowed"
+                            : "border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                        )}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add Another Item + Live Subtotal / Total */}
+            <div className="flex flex-col gap-3 border-t border-[#E5E0D8] pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleAddLineItem}
+                className="h-9 self-start border-[#102541]/25 bg-white px-3.5 text-xs font-semibold text-[#102541] hover:border-[#B8955C] hover:bg-[#F5EFE4]"
               >
-                <span className="text-[11px] font-medium text-[#B8955C]">GBP</span>
-                <span>{formatInvoiceGbp(calculatedTotal)}</span>
+                <Plus className="h-3.5 w-3.5 text-[#B8955C]" aria-hidden="true" />
+                Add Another Item
+              </Button>
+
+              <div className="flex flex-col gap-1.5 sm:min-w-[260px]">
+                <div className="flex items-center justify-between text-xs text-[#4B5563]">
+                  <span>Subtotal (GBP)</span>
+                  <span className="font-semibold text-[#102541] tabular-nums">
+                    {formatInvoiceGbp(calculatedSubtotal)}
+                  </span>
+                </div>
+                <div
+                  id="inv-total-price"
+                  aria-live="polite"
+                  className="flex h-10 items-center justify-between rounded-lg border border-[#102541]/25 bg-[#102541] px-3.5 text-sm font-bold text-white tabular-nums"
+                >
+                  <span className="text-[11px] font-medium text-[#B8955C]">TOTAL (GBP)</span>
+                  <span>{formatInvoiceGbp(calculatedTotal)}</span>
+                </div>
               </div>
-              <p className="text-[11px] text-[#64748B]">
-                Calculated automatically (Quantity × Unit Price)
-              </p>
             </div>
           </div>
 
-          {/* Row 6: Bank Details Section */}
+          {/* Row 5: Bank Details Section */}
           <div className="space-y-3 rounded-xl border border-[#E5E0D8] bg-white p-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
@@ -779,7 +960,10 @@ export function CreateInvoiceDialog({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="inv-bank-acct-name" className="text-xs font-semibold text-[#1E242E]">
+                    <Label
+                      htmlFor="inv-bank-acct-name"
+                      className="text-xs font-semibold text-[#1E242E]"
+                    >
                       Account Name <span className="text-red-600">*</span>
                     </Label>
                     <Input
@@ -798,7 +982,10 @@ export function CreateInvoiceDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="inv-bank-name" className="text-xs font-semibold text-[#1E242E]">
+                    <Label
+                      htmlFor="inv-bank-name"
+                      className="text-xs font-semibold text-[#1E242E]"
+                    >
                       Bank Name <span className="text-red-600">*</span>
                     </Label>
                     <Input
@@ -817,7 +1004,10 @@ export function CreateInvoiceDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="inv-bank-sort" className="text-xs font-semibold text-[#1E242E]">
+                    <Label
+                      htmlFor="inv-bank-sort"
+                      className="text-xs font-semibold text-[#1E242E]"
+                    >
                       Sort Code <span className="text-red-600">*</span>
                     </Label>
                     <Input
@@ -836,7 +1026,10 @@ export function CreateInvoiceDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="inv-bank-number" className="text-xs font-semibold text-[#1E242E]">
+                    <Label
+                      htmlFor="inv-bank-number"
+                      className="text-xs font-semibold text-[#1E242E]"
+                    >
                       Account Number <span className="text-red-600">*</span>
                     </Label>
                     <Input
@@ -882,15 +1075,14 @@ export function CreateInvoiceDialog({
 
           {IS_MOCK_MODE && (
             <p className="rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] px-3 py-2 text-[11px] text-[#5C5346]">
-              <strong>Frontend Session Mode:</strong> The branded PDF downloads immediately and the
-              invoice appears in the Finance page for this session. Database persistence requires the
-              extended backend invoice fields documented for the API team.
+              <strong>Frontend Session Mode:</strong> The branded PDF downloads immediately with all
+              line items and the invoice appears in the Finance page for this session.
             </p>
           )}
 
           <DialogFooter className="flex-col-reverse gap-2 border-t border-[#E5E0D8] pt-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-xs text-[#4B5563]">
-              Total Payable:{" "}
+              Total Payable ({lineItems.length} {lineItems.length === 1 ? "item" : "items"}):{" "}
               <strong className="text-sm font-bold text-[#102541] tabular-nums">
                 {formatInvoiceGbp(calculatedTotal)}
               </strong>
@@ -930,9 +1122,6 @@ export function CreateInvoiceDialog({
   );
 }
 
-/**
- * Prominent reusable "+ Create Invoice" button styled for the Premier Properties Finance header.
- */
 export function CreateInvoiceButton({
   onClick,
   className,

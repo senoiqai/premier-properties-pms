@@ -881,11 +881,16 @@ export function FinanceSummaryView() {
                         <div className="font-mono text-xs font-bold text-[#102541]">
                           {inv.reference}
                         </div>
-                        {inv.persistenceMode === "session_preview" && (
-                          <span className="mt-0.5 inline-block rounded bg-[#FAF8F4] px-1.5 py-0.5 text-[10px] font-medium text-[#8A7148]">
-                            Session preview
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <span className="inline-block rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]">
+                            {inv.items.length} {inv.items.length === 1 ? "item" : "items"}
                           </span>
-                        )}
+                          {inv.persistenceMode === "session_preview" && (
+                            <span className="inline-block rounded bg-[#FAF8F4] px-1.5 py-0.5 text-[10px] font-medium text-[#8A7148]">
+                              Session preview
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="font-medium text-[#222222]">
@@ -912,7 +917,7 @@ export function FinanceSummaryView() {
                         {formatInvoiceDateUk(inv.dueDate)}
                       </td>
                       <td className="px-4 py-3.5 text-right font-bold text-[#102541] whitespace-nowrap tabular-nums">
-                        {formatInvoiceGbp(inv.totalPrice)}
+                        {formatInvoiceGbp(inv.total)}
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <Button

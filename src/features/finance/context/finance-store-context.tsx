@@ -9,6 +9,7 @@ import {
   type CreatedInvoiceRecord,
   type InvoiceBankDetails,
   type InvoiceBranchId,
+  type InvoiceLineItem,
   type SavedBankAccountOption,
 } from "@/features/finance/lib/invoice-branding";
 import {
@@ -62,6 +63,12 @@ export interface UpsertExpensePayload {
   attachmentSize?: string;
 }
 
+export interface CreateInvoiceLineItemInput {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+}
+
 export interface CreateInvoicePayload {
   invoiceDate: string;
   dueDate: string;
@@ -73,9 +80,7 @@ export interface CreateInvoicePayload {
   reference: string;
   recipientName: string;
   recipientAddress: string;
-  description: string;
-  quantity: number;
-  unitPrice: number;
+  items: CreateInvoiceLineItemInput[];
   bankDetails: InvoiceBankDetails;
   saveCustomBankForSession?: boolean;
 }
@@ -180,12 +185,37 @@ export function FinanceStoreProvider({
           error: `An invoice with reference "${reference}" already exists. Use a unique reference.`,
         };
       }
-      if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) {
-        return { ok: false, error: "Quantity must be greater than 0." };
+      if (!payload.items || payload.items.length === 0) {
+        return { ok: false, error: "At least one invoice line item is required." };
       }
-      if (!Number.isFinite(payload.unitPrice) || payload.unitPrice <= 0) {
-        return { ok: false, error: "Unit price must be greater than £0.00." };
+
+      const normalizedItems: InvoiceLineItem[] = [];
+      for (let idx = 0; idx < payload.items.length; idx += 1) {
+        const raw = payload.items[idx];
+        const desc = raw.description.trim();
+        if (!desc) {
+          return { ok: false, error: `Line item ${idx + 1} requires a description.` };
+        }
+        if (!Number.isFinite(raw.quantity) || raw.quantity <= 0) {
+          return { ok: false, error: `Line item ${idx + 1} quantity must be greater than 0.` };
+        }
+        if (!Number.isFinite(raw.unitPrice) || raw.unitPrice <= 0) {
+          return { ok: false, error: `Line item ${idx + 1} unit price must be greater than £0.00.` };
+        }
+        const unitPrice = roundCurrency(raw.unitPrice);
+        const amount = roundCurrency(raw.quantity * unitPrice);
+        normalizedItems.push({
+          description: desc,
+          quantity: raw.quantity,
+          unitPrice,
+          amount,
+        });
       }
+
+      const subtotal = roundCurrency(
+        normalizedItems.reduce((sum, item) => sum + item.amount, 0)
+      );
+      const total = subtotal;
 
       isSubmittingInvoiceRef.current = true;
       try {
@@ -194,7 +224,6 @@ export function FinanceStoreProvider({
           payload.branchName
         );
         const brand = getInvoiceBranchBrand(resolvedBranchId);
-        const totalPrice = roundCurrency(payload.quantity * payload.unitPrice);
 
         let persistenceMode: CreatedInvoiceRecord["persistenceMode"] = "session_preview";
         let backendInvoiceNumber: string | undefined;
@@ -213,14 +242,12 @@ export function FinanceStoreProvider({
                   payerName: payload.recipientName.trim(),
                   dueDate: payload.dueDate,
                   paymentMethod: "Bank Transfer",
-                  items: [
-                    {
-                      description: payload.description.trim(),
-                      quantity: payload.quantity,
-                      unitPrice: payload.unitPrice,
-                      taxRate: 0,
-                    },
-                  ],
+                  items: normalizedItems.map((item) => ({
+                    description: item.description,
+                    quantity: item.quantity,
+                    unitPrice: item.unitPrice,
+                    taxRate: 0,
+                  })),
                 },
               }
             );
@@ -248,10 +275,9 @@ export function FinanceStoreProvider({
           branchDisplayName: brand.displayName,
           recipientName: payload.recipientName.trim(),
           recipientAddress: payload.recipientAddress.trim(),
-          description: payload.description.trim(),
-          quantity: payload.quantity,
-          unitPrice: roundCurrency(payload.unitPrice),
-          totalPrice,
+          items: normalizedItems,
+          subtotal,
+          total,
           bankDetails: payload.bankDetails,
           createdAt: new Date().toISOString(),
           persistenceMode,

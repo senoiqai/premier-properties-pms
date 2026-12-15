@@ -7,20 +7,23 @@ import {
 } from "@/features/finance/lib/invoice-branding";
 
 /**
- * Pure TypeScript PDF 1.4 generator for branch-branded Premier Properties PMS invoices.
+ * Pure TypeScript multi-page PDF 1.4 generator for branch-branded Premier Properties PMS invoices.
  *
  * Produces a valid, standards-compliant binary PDF with:
  * - Distinct layout, colour palette, and vector logo emblem per branch:
  *     1. Premier Properties Stratford (`stratford-executive`)
  *     2. Premier Properties Woodford  (`woodford-editorial`)
  *     3. Aymont Property              (`aymont-modern`)
- * - Proper WinAnsiEncoding for £ (\243), em-dash (\227), middle dot (\267)
+ * - Multi-item table (`Description | Quantity | Unit Price | Amount`) with automatic
+ *   page breaks and repeated table headers on continuation pages
+ * - Proper WinAnsiEncoding for £ (\243), en-dash (\226), em-dash (\227), middle dot (\267)
  * - Exact byte-offset xref table so every PDF viewer opens it cleanly.
  */
 
 const PAGE_W = 595.28; // A4 width in pt
 const PAGE_H = 841.89; // A4 height in pt
 const MARGIN_X = 44;
+const FOOTER_SAFE_Y = 74;
 
 type Rgb = [number, number, number];
 
@@ -68,10 +71,6 @@ function pdfText(raw: string): string {
   return `(${out})`;
 }
 
-/**
- * Rough average character width factor for Helvetica / Helvetica-Bold
- * so we can right-align currency and wrap multiline descriptions cleanly.
- */
 function estimateTextWidth(text: string, fontSize: number, bold = false): number {
   const factor = bold ? 0.56 : 0.52;
   return text.length * fontSize * factor;
@@ -149,22 +148,17 @@ class PdfCanvas {
     this.ops.push("ET");
   }
 
-  /**
-   * Draws the Premier Properties house-shaped P monogram (Stratford & Woodford).
-   */
   drawPremierMonogram(x: number, yBottom: number, size: number, strokeColor: Rgb) {
     const s = size;
     this.ops.push("q");
     this.ops.push(`${rgbStr(strokeColor)} RG`);
     this.ops.push(`${(s * 0.085).toFixed(2)} w`);
     this.ops.push("1 J 1 j");
-    // Gable roof
     this.ops.push(
       `${(x + s * 0.08).toFixed(2)} ${(yBottom + s * 0.62).toFixed(2)} m ` +
         `${(x + s * 0.5).toFixed(2)} ${(yBottom + s * 0.96).toFixed(2)} l ` +
         `${(x + s * 0.92).toFixed(2)} ${(yBottom + s * 0.62).toFixed(2)} l S`
     );
-    // P vertical stem + upper box
     this.ops.push(
       `${(x + s * 0.24).toFixed(2)} ${(yBottom + s * 0.08).toFixed(2)} m ` +
         `${(x + s * 0.24).toFixed(2)} ${(yBottom + s * 0.66).toFixed(2)} l ` +
@@ -175,19 +169,14 @@ class PdfCanvas {
     this.ops.push("Q");
   }
 
-  /**
-   * Draws a distinct architectural peak "A" emblem for Aymont Property.
-   */
   drawAymontEmblem(x: number, yBottom: number, size: number, strokeColor: Rgb, accentColor: Rgb) {
     const s = size;
     this.ops.push("q");
-    // Outer architectural diamond/frame accent
     this.ops.push(`${rgbStr(accentColor)} RG`);
     this.ops.push(`${(s * 0.06).toFixed(2)} w`);
     this.ops.push(
       `${x.toFixed(2)} ${(yBottom + s * 0.06).toFixed(2)} ${s.toFixed(2)} ${(s * 0.88).toFixed(2)} re S`
     );
-    // Bold geometric "A" peak
     this.ops.push(`${rgbStr(strokeColor)} RG`);
     this.ops.push(`${(s * 0.095).toFixed(2)} w`);
     this.ops.push("1 J 1 j");
@@ -196,7 +185,6 @@ class PdfCanvas {
         `${(x + s * 0.5).toFixed(2)} ${(yBottom + s * 0.82).toFixed(2)} l ` +
         `${(x + s * 0.8).toFixed(2)} ${(yBottom + s * 0.18).toFixed(2)} l S`
     );
-    // Crossbar
     this.ops.push(`${rgbStr(accentColor)} RG`);
     this.ops.push(
       `${(x + s * 0.32).toFixed(2)} ${(yBottom + s * 0.38).toFixed(2)} m ` +
@@ -222,16 +210,13 @@ function drawBranchHeader(
   invoice: CreatedInvoiceRecord
 ): number {
   if (brand.layout === "stratford-executive") {
-    // Full-width Navy Executive Header + Gold accent bar
     const headerH = 112;
     const headerBottom = PAGE_H - headerH;
     canvas.rect(0, headerBottom, PAGE_W, headerH, brand.primaryRgb);
     canvas.rect(0, headerBottom - 4, PAGE_W, 4, brand.accentRgb);
 
-    // House-P white monogram on left
     canvas.drawPremierMonogram(MARGIN_X, headerBottom + 36, 40, WHITE);
 
-    // Company block next to logo
     canvas.text(brand.displayName.toUpperCase(), MARGIN_X + 52, headerBottom + 62, 15, WHITE, true);
     canvas.text(brand.companyLegalName, MARGIN_X + 52, headerBottom + 46, 9, brand.accentRgb, true);
     canvas.text(
@@ -249,7 +234,6 @@ function drawBranchHeader(
       [0.85, 0.88, 0.92]
     );
 
-    // Right side INVOICE badge
     canvas.text("INVOICE", PAGE_W - MARGIN_X, headerBottom + 62, 22, WHITE, true, "right");
     canvas.text(
       `Ref: ${invoice.reference}`,
@@ -273,15 +257,12 @@ function drawBranchHeader(
   }
 
   if (brand.layout === "woodford-editorial") {
-    // Editorial split header with vertical bronze-gold accent bar on left
     canvas.rect(0, PAGE_H - 8, PAGE_W, 8, brand.primaryRgb);
     canvas.rect(MARGIN_X, PAGE_H - 114, 5, 86, brand.accentRgb);
 
-    // Monogram crest on ivory square
     canvas.rect(MARGIN_X + 14, PAGE_H - 76, 42, 42, brand.tintRgb, BORDER_LIGHT, 0.75);
     canvas.drawPremierMonogram(MARGIN_X + 20, PAGE_H - 71, 30, brand.primaryRgb);
 
-    // Left title
     canvas.text(brand.displayName, MARGIN_X + 66, PAGE_H - 48, 15, brand.primaryRgb, true);
     canvas.text(brand.tagline, MARGIN_X + 66, PAGE_H - 63, 8.5, brand.accentRgb, true);
     canvas.text(brand.companyLegalName, MARGIN_X + 14, PAGE_H - 92, 8.5, MUTED_TEXT);
@@ -293,7 +274,6 @@ function drawBranchHeader(
       MUTED_TEXT
     );
 
-    // Right invoice header block
     canvas.rect(PAGE_W - MARGIN_X - 168, PAGE_H - 108, 168, 78, brand.tintRgb, BORDER_LIGHT, 0.75);
     canvas.text("TAX / RENT INVOICE", PAGE_W - MARGIN_X - 12, PAGE_H - 50, 12, brand.primaryRgb, true, "right");
     canvas.text(invoice.reference, PAGE_W - MARGIN_X - 12, PAGE_H - 68, 11, brand.accentRgb, true, "right");
@@ -304,7 +284,7 @@ function drawBranchHeader(
     return PAGE_H - 144;
   }
 
-  // Aymont Property (`aymont-modern`): Deep Emerald asymmetric header + Sand Gold stripe
+  // Aymont Property (`aymont-modern`)
   const headerH = 116;
   const headerBottom = PAGE_H - headerH;
   canvas.rect(0, headerBottom, PAGE_W, headerH, brand.primaryRgb);
@@ -330,7 +310,6 @@ function drawBranchHeader(
     [0.84, 0.91, 0.9]
   );
 
-  // Right rounded-look pill box
   canvas.rect(PAGE_W - MARGIN_X - 142, headerBottom + 30, 142, 56, [0.09, 0.3, 0.31], brand.accentRgb, 1);
   canvas.text("INVOICE", PAGE_W - MARGIN_X - 12, headerBottom + 64, 15, WHITE, true, "right");
   canvas.text(invoice.reference, PAGE_W - MARGIN_X - 12, headerBottom + 44, 9.5, brand.accentRgb, true, "right");
@@ -338,14 +317,95 @@ function drawBranchHeader(
   return headerBottom - 26;
 }
 
+function drawContinuationHeader(
+  canvas: PdfCanvas,
+  brand: InvoiceBranchBrand,
+  invoice: CreatedInvoiceRecord
+): number {
+  const barH = 44;
+  const barBottom = PAGE_H - barH;
+  canvas.rect(0, barBottom, PAGE_W, barH, brand.primaryRgb);
+  canvas.rect(0, barBottom - 3, PAGE_W, 3, brand.accentRgb);
+
+  canvas.text(brand.displayName.toUpperCase(), MARGIN_X, barBottom + 18, 11, WHITE, true);
+  canvas.text(
+    `Invoice Ref: ${invoice.reference} (Continued)`,
+    PAGE_W - MARGIN_X,
+    barBottom + 18,
+    9.5,
+    brand.accentRgb,
+    true,
+    "right"
+  );
+  return barBottom - 22;
+}
+
+function drawFooter(
+  canvas: PdfCanvas,
+  brand: InvoiceBranchBrand,
+  pageNumber: number,
+  totalPages: number
+) {
+  canvas.line(MARGIN_X, 54, PAGE_W - MARGIN_X, 54, BORDER_LIGHT, 0.75);
+  canvas.text(brand.footerNote, MARGIN_X, 38, 7.5, MUTED_TEXT);
+  canvas.text(`${brand.companyLegalName}  ·  ${brand.companyRegNo}`, MARGIN_X, 26, 7.5, MUTED_TEXT);
+  canvas.text(
+    `Page ${pageNumber} of ${totalPages}`,
+    PAGE_W - MARGIN_X,
+    26,
+    7.5,
+    MUTED_TEXT,
+    false,
+    "right"
+  );
+}
+
+function drawItemsTableHeader(
+  canvas: PdfCanvas,
+  brand: InvoiceBranchBrand,
+  y: number,
+  contentW: number
+): number {
+  const tableHeaderH = 26;
+  const colDescW = contentW * 0.5;
+  const colQtyX = MARGIN_X + colDescW + 56;
+  const colUnitX = MARGIN_X + colDescW + 150;
+  const colAmountX = MARGIN_X + contentW - 12;
+
+  canvas.rect(MARGIN_X, y - tableHeaderH, contentW, tableHeaderH, brand.primaryRgb);
+  canvas.text("DESCRIPTION", MARGIN_X + 12, y - 16, 8.5, WHITE, true);
+  canvas.text("QUANTITY", colQtyX, y - 16, 8.5, WHITE, true, "right");
+  canvas.text("UNIT PRICE", colUnitX, y - 16, 8.5, WHITE, true, "right");
+  canvas.text("AMOUNT", colAmountX, y - 16, 8.5, WHITE, true, "right");
+
+  return y - tableHeaderH;
+}
+
 export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): Uint8Array {
   const brand = getInvoiceBranchBrand(invoice.branchId, invoice.branchDisplayName);
-  const canvas = new PdfCanvas();
+  const contentW = PAGE_W - MARGIN_X * 2;
+  const colDescW = contentW * 0.5;
+  const colQtyX = MARGIN_X + colDescW + 56;
+  const colUnitX = MARGIN_X + colDescW + 150;
+  const colAmountX = MARGIN_X + contentW - 12;
+
+  const pages: PdfCanvas[] = [];
+  let canvas = new PdfCanvas();
+  pages.push(canvas);
+
+  const startContinuationPage = (repeatTableHeader: boolean): number => {
+    canvas = new PdfCanvas();
+    pages.push(canvas);
+    let nextY = drawContinuationHeader(canvas, brand, invoice);
+    if (repeatTableHeader) {
+      nextY = drawItemsTableHeader(canvas, brand, nextY, contentW);
+    }
+    return nextY;
+  };
 
   let y = drawBranchHeader(canvas, brand, invoice);
 
-  // ── Metadata + Billing Section (Two-column layout) ────────────────────────
-  const contentW = PAGE_W - MARGIN_X * 2;
+  // ── Metadata + Billing Section (Page 1) ───────────────────────────────────
   const colGap = 18;
   const leftW = contentW * 0.54;
   const rightW = contentW - leftW - colGap;
@@ -360,7 +420,6 @@ export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): U
   const infoBoxH = Math.max(106, 54 + Math.max(recipientLines.length, propertyLines.length + 2) * 13);
   const infoBoxBottom = y - infoBoxH;
 
-  // Left box: Invoice To
   canvas.rect(MARGIN_X, infoBoxBottom, leftW, infoBoxH, brand.tintRgb, BORDER_LIGHT, 0.75);
   canvas.text("INVOICE TO", MARGIN_X + 12, y - 18, 8, brand.accentRgb, true);
   canvas.text(invoice.recipientName, MARGIN_X + 12, y - 34, 11, DARK_TEXT, true);
@@ -370,7 +429,6 @@ export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): U
     ry -= 13;
   }
 
-  // Right box: Invoice Details & Property
   canvas.rect(rightX, infoBoxBottom, rightW, infoBoxH, WHITE, BORDER_LIGHT, 0.75);
   canvas.text("INVOICE DETAILS", rightX + 12, y - 18, 8, brand.accentRgb, true);
 
@@ -401,54 +459,70 @@ export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): U
     py -= 12;
   }
 
-  y = propStripBottom - 22;
+  y = propStripBottom - 20;
 
-  // ── Line Items Table ──────────────────────────────────────────────────────
-  const tableHeaderH = 26;
-  const colDescW = contentW * 0.52;
-  const colQtyX = MARGIN_X + colDescW + 52;
-  const colUnitX = MARGIN_X + colDescW + 144;
-  const colTotalX = MARGIN_X + contentW - 12;
+  // ── Multi-Row Line Items Table ────────────────────────────────────────────
+  y = drawItemsTableHeader(canvas, brand, y, contentW);
 
-  canvas.rect(MARGIN_X, y - tableHeaderH, contentW, tableHeaderH, brand.primaryRgb);
-  canvas.text("DESCRIPTION", MARGIN_X + 12, y - 16, 8.5, WHITE, true);
-  canvas.text("QTY", colQtyX, y - 16, 8.5, WHITE, true, "right");
-  canvas.text("UNIT PRICE", colUnitX, y - 16, 8.5, WHITE, true, "right");
-  canvas.text("TOTAL (GBP)", colTotalX, y - 16, 8.5, WHITE, true, "right");
+  const items = invoice.items.length > 0 ? invoice.items : [];
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx];
+    const descLines = wrapText(item.description, colDescW - 20, 9.5).slice(0, 12);
+    const rowH = Math.max(28, 14 + descLines.length * 13);
 
-  y -= tableHeaderH;
+    // Page break if row would collide with footer
+    if (y - rowH < FOOTER_SAFE_Y) {
+      y = startContinuationPage(true);
+    }
 
-  const descLines = wrapText(invoice.description, colDescW - 20, 9.5);
-  const rowH = Math.max(46, 20 + descLines.length * 14);
-  const rowBottom = y - rowH;
-  canvas.rect(MARGIN_X, rowBottom, contentW, rowH, WHITE, BORDER_LIGHT, 0.75);
+    const rowBottom = y - rowH;
+    const rowFill = idx % 2 === 1 ? ROW_ALT : WHITE;
+    canvas.rect(MARGIN_X, rowBottom, contentW, rowH, rowFill, BORDER_LIGHT, 0.6);
 
-  let dy = y - 18;
-  for (const line of descLines.slice(0, 12)) {
-    canvas.text(line, MARGIN_X + 12, dy, 9.5, DARK_TEXT);
-    dy -= 14;
+    let dy = y - 16;
+    for (const line of descLines) {
+      canvas.text(line, MARGIN_X + 12, dy, 9.5, DARK_TEXT);
+      dy -= 13;
+    }
+    canvas.text(String(item.quantity), colQtyX, y - 16, 9.5, DARK_TEXT, false, "right");
+    canvas.text(formatInvoiceGbp(item.unitPrice), colUnitX, y - 16, 9.5, DARK_TEXT, false, "right");
+    canvas.text(formatInvoiceGbp(item.amount), colAmountX, y - 16, 9.5, DARK_TEXT, true, "right");
+
+    y = rowBottom;
   }
-  canvas.text(String(invoice.quantity), colQtyX, y - 18, 9.5, DARK_TEXT, false, "right");
-  canvas.text(formatInvoiceGbp(invoice.unitPrice), colUnitX, y - 18, 9.5, DARK_TEXT, false, "right");
-  canvas.text(formatInvoiceGbp(invoice.totalPrice), colTotalX, y - 18, 9.5, DARK_TEXT, true, "right");
 
-  y = rowBottom - 16;
+  y -= 16;
 
-  // ── Totals Box (Right aligned) ────────────────────────────────────────────
-  const totalsW = 224;
-  const totalsX = PAGE_W - MARGIN_X - totalsW;
+  // ── Totals & Bank Details Block (keep together; move to next page if tight) ──
   const totalsH = 62;
+  const bankH = invoice.bankDetails.paymentNote ? 116 : 100;
+  const summaryBlockH = totalsH + 22 + bankH;
+
+  if (y - summaryBlockH < FOOTER_SAFE_Y) {
+    y = startContinuationPage(false);
+  }
+
+  const totalsW = 228;
+  const totalsX = PAGE_W - MARGIN_X - totalsW;
   const totalsBottom = y - totalsH;
 
   canvas.rect(totalsX, totalsBottom, totalsW, totalsH, brand.tintRgb, BORDER_LIGHT, 0.75);
   canvas.text("Subtotal (GBP)", totalsX + 12, y - 18, 9, MUTED_TEXT);
-  canvas.text(formatInvoiceGbp(invoice.totalPrice), totalsX + totalsW - 12, y - 18, 9, DARK_TEXT, false, "right");
+  canvas.text(
+    formatInvoiceGbp(invoice.subtotal),
+    totalsX + totalsW - 12,
+    y - 18,
+    9,
+    DARK_TEXT,
+    false,
+    "right"
+  );
   canvas.line(totalsX + 10, y - 28, totalsX + totalsW - 10, y - 28, BORDER_LIGHT, 0.75);
 
   canvas.rect(totalsX, totalsBottom, totalsW, 30, brand.primaryRgb);
   canvas.text("TOTAL DUE (GBP)", totalsX + 12, totalsBottom + 11, 9.5, WHITE, true);
   canvas.text(
-    formatInvoiceGbp(invoice.totalPrice),
+    formatInvoiceGbp(invoice.total),
     totalsX + totalsW - 12,
     totalsBottom + 11,
     11.5,
@@ -457,14 +531,20 @@ export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): U
     "right"
   );
 
-  y = totalsBottom - 26;
+  y = totalsBottom - 22;
 
   // ── Bank Details Payment Instructions Box ─────────────────────────────────
-  const bankH = invoice.bankDetails.paymentNote ? 116 : 100;
-  const bankBottom = Math.max(76, y - bankH);
+  const bankBottom = Math.max(FOOTER_SAFE_Y, y - bankH);
   canvas.rect(MARGIN_X, bankBottom, contentW, bankH, brand.tintRgb, BORDER_LIGHT, 0.75);
   canvas.rect(MARGIN_X, bankBottom + bankH - 24, contentW, 24, [0.94, 0.93, 0.9]);
-  canvas.text("BANK DETAILS FOR PAYMENT (BACS / FASTER PAYMENTS)", MARGIN_X + 12, bankBottom + bankH - 15, 8.5, brand.primaryRgb, true);
+  canvas.text(
+    "BANK DETAILS FOR PAYMENT (BACS / FASTER PAYMENTS)",
+    MARGIN_X + 12,
+    bankBottom + bankH - 15,
+    8.5,
+    brand.primaryRgb,
+    true
+  );
 
   const bankTopY = bankBottom + bankH - 40;
   const bankCol2X = MARGIN_X + contentW * 0.52;
@@ -486,34 +566,52 @@ export function generateBrandedInvoicePdfBytes(invoice: CreatedInvoiceRecord): U
 
   if (invoice.bankDetails.paymentNote) {
     canvas.text("Note:", MARGIN_X + 12, bankTopY - 50, 8.5, MUTED_TEXT, true);
-    canvas.text(invoice.bankDetails.paymentNote.slice(0, 90), MARGIN_X + 46, bankTopY - 50, 8.5, MUTED_TEXT);
+    canvas.text(
+      invoice.bankDetails.paymentNote.slice(0, 90),
+      MARGIN_X + 46,
+      bankTopY - 50,
+      8.5,
+      MUTED_TEXT
+    );
   }
 
-  // ── Footer ────────────────────────────────────────────────────────────────
-  canvas.line(MARGIN_X, 54, PAGE_W - MARGIN_X, 54, BORDER_LIGHT, 0.75);
-  canvas.text(brand.footerNote, MARGIN_X, 38, 7.5, MUTED_TEXT);
-  canvas.text(
-    `${brand.companyLegalName}  ·  ${brand.companyRegNo}`,
-    MARGIN_X,
-    26,
-    7.5,
-    MUTED_TEXT
-  );
-  canvas.text("Page 1 of 1", PAGE_W - MARGIN_X, 26, 7.5, MUTED_TEXT, false, "right");
+  // Draw numbered footers across all pages
+  const totalPages = pages.length;
+  for (let i = 0; i < totalPages; i += 1) {
+    drawFooter(pages[i], brand, i + 1, totalPages);
+  }
 
-  // ── Assemble PDF 1.4 binary with exact xref offsets ───────────────────────
-  const streamContent = canvas.buildStream();
+  // ── Assemble multi-page PDF 1.4 binary with exact xref offsets ────────────
+  // Object IDs:
+  //   1: Catalog
+  //   2: Pages
+  //   3: Font F1 (Helvetica)
+  //   4: Font F2 (Helvetica-Bold)
+  //   5 + 2*i: Page object for page i
+  //   6 + 2*i: Content stream object for page i
   const encoder = new TextEncoder();
-  const streamByteLen = encoder.encode(streamContent).length;
+  const pageObjRefs = pages.map((_, idx) => `${5 + idx * 2} 0 R`).join(" ");
 
   const objects: string[] = [
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W.toFixed(2)} ${PAGE_H.toFixed(2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
-    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
-    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
-    `6 0 obj\n<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [${pageObjRefs}] /Count ${totalPages} >>\nendobj\n`,
+    "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
   ];
+
+  for (let idx = 0; idx < totalPages; idx += 1) {
+    const pageObjId = 5 + idx * 2;
+    const contentObjId = 6 + idx * 2;
+    const streamContent = pages[idx].buildStream();
+    const streamByteLen = encoder.encode(streamContent).length;
+
+    objects.push(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W.toFixed(2)} ${PAGE_H.toFixed(2)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
+    );
+    objects.push(
+      `${contentObjId} 0 obj\n<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream\nendobj\n`
+    );
+  }
 
   const header = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
   const parts: Uint8Array[] = [encoder.encode(header)];

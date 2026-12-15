@@ -54,6 +54,13 @@ export interface SavedBankAccountOption {
   accountNumber: string;
 }
 
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+}
+
 export interface CreatedInvoiceRecord {
   id: string;
   reference: string;
@@ -66,10 +73,9 @@ export interface CreatedInvoiceRecord {
   branchDisplayName: string;
   recipientName: string;
   recipientAddress: string;
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  totalPrice: number;
+  items: InvoiceLineItem[];
+  subtotal: number;
+  total: number;
   bankDetails: InvoiceBankDetails;
   createdAt: string; // ISO string
   persistenceMode: "api" | "session_preview";
