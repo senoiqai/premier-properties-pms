@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   CheckCircle2,
+  ChevronLeft,
   ClipboardCheck,
   ClipboardPlus,
   Eye,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -35,6 +38,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { MAINTENANCE_TABS } from "@/features/maintenance/maintenance-jobs-view";
+import { TenantInspectionsPanel } from "@/features/tenants/components/tenant-inspections-panel";
+import { useTenantsStore } from "@/features/tenants/context/tenants-store-context";
+import { matchesPropertyAddressQuery } from "@/features/tenants/lib/tenant-inspections-types";
 import { useBranch } from "@/hooks/use-branch";
 import { usePermissions } from "@/hooks/use-permissions";
 import { inspectionsService, propertiesService, unitsService } from "@/services/api";
@@ -102,8 +108,14 @@ function InspectionsViewContent() {
   const searchParams = useSearchParams();
   const { activeBranchId, hasBranchAssignment, canAccessBranch } = useBranch();
   const { can } = usePermissions();
+  const { tenantInspections } = useTenantsStore();
   const canWriteInspections = can("inspections:write");
   const reviewParam = searchParams.get("review");
+  const propertyParam = searchParams.get("property")?.trim() ?? "";
+  const postcodeParam = searchParams.get("postcode")?.trim() ?? "";
+  const fromJobParam = searchParams.get("fromJob")?.trim() ?? "";
+  const fromJobIdParam = searchParams.get("fromJobId")?.trim() ?? "";
+  const [clearedPropertyKey, setClearedPropertyKey] = useState<string | null>(null);
   const [dismissedReviewParam, setDismissedReviewParam] = useState<string | null>(null);
   const [inspections, setInspections] = useState<Inspection[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -163,12 +175,56 @@ function InspectionsViewContent() {
     };
   }, [activeBranchId, hasBranchAssignment, canAccessBranch]);
 
+  const propertyScopeKey = propertyParam ? `${propertyParam}|${postcodeParam}` : "";
+  const activePropertyScope = useMemo(
+    () =>
+      propertyParam && clearedPropertyKey !== propertyScopeKey
+        ? { propertyName: propertyParam, postcode: postcodeParam || null }
+        : null,
+    [propertyParam, postcodeParam, propertyScopeKey, clearedPropertyKey]
+  );
+
   const scopedInspections = useMemo(
     () =>
       hasBranchAssignment && activeBranchId
-        ? inspections.filter((item) => canAccessBranch(item.branchId))
+        ? inspections.filter((item) => {
+            if (!canAccessBranch(item.branchId)) return false;
+            if (
+              activePropertyScope &&
+              !matchesPropertyAddressQuery(
+                item.propertyTitle,
+                activePropertyScope.propertyName,
+                activePropertyScope.postcode
+              )
+            ) {
+              return false;
+            }
+            return true;
+          })
         : [],
-    [inspections, hasBranchAssignment, activeBranchId, canAccessBranch]
+    [inspections, hasBranchAssignment, activeBranchId, canAccessBranch, activePropertyScope]
+  );
+
+  const scopedTenantInspections = useMemo(
+    () =>
+      hasBranchAssignment && activeBranchId
+        ? tenantInspections.filter((rec) => {
+            if (!canAccessBranch(rec.branchId)) return false;
+            if (activeBranchId !== "all" && rec.branchId !== activeBranchId) return false;
+            if (
+              activePropertyScope &&
+              !matchesPropertyAddressQuery(
+                rec.propertyAddress,
+                activePropertyScope.propertyName,
+                activePropertyScope.postcode
+              )
+            ) {
+              return false;
+            }
+            return true;
+          })
+        : [],
+    [tenantInspections, hasBranchAssignment, activeBranchId, canAccessBranch, activePropertyScope]
   );
 
   const scopedProperties = useMemo(
@@ -394,23 +450,18 @@ function InspectionsViewContent() {
 
   const tabCounts = useMemo(() => {
     const staff = scopedInspections.filter(isStaffInspection).length;
+    const questionnaire = scopedTenantInspections.length;
     return {
-      all: scopedInspections.length,
+      all: staff + questionnaire,
       staff,
-      questionnaire: 0,
+      questionnaire,
     };
-  }, [scopedInspections]);
+  }, [scopedInspections, scopedTenantInspections]);
 
-  const filteredInspections = useMemo(() => {
-    if (activeFilter === "staff") {
-      return scopedInspections.filter(isStaffInspection);
-    }
-    if (activeFilter === "questionnaire") {
-      // No tenant questionnaire submissions exist in the current dataset yet.
-      return [];
-    }
-    return scopedInspections;
-  }, [scopedInspections, activeFilter]);
+  const filteredStaffInspections = useMemo(
+    () => scopedInspections.filter(isStaffInspection),
+    [scopedInspections]
+  );
 
   const columns = useMemo<DataTableColumn<Inspection>[]>(
     () => [
@@ -567,84 +618,130 @@ function InspectionsViewContent() {
 
       <ModuleRouteTabs items={MAINTENANCE_TABS} ariaLabel="Maintenance module sections" />
 
-      <Card className="p-5">
-        <DataTable
-          data={filteredInspections}
-          columns={columns}
-          caption="Property inspections schedule"
-          showSearch
-          searchPlaceholder="Search inspection reference, property, unit, or inspector..."
-          isLoading={isTableLoading}
-          emptyTitle={
-            activeFilter === "questionnaire"
-              ? "No tenant questionnaire submissions yet"
-              : "No inspections found"
-          }
-          emptyDescription={
-            activeFilter === "questionnaire"
-              ? "Tenant questionnaire submissions will appear here once tenants submit inspection questionnaires."
-              : "Try adjusting your search criteria or schedule a new inspection."
-          }
-          emptyAction={
-            activeFilter === "questionnaire" ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setActiveFilter("all")}
-              >
-                View All Inspections
+      {/* Active Property Scope Banner (when opened from a linked Maintenance Job or property filter) */}
+      {activePropertyScope && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B8955C]/40 bg-[#FAF8F4] px-4 py-3 text-sm">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-[#102541]">
+              Showing inspections for {activePropertyScope.propertyName}
+              {activePropertyScope.postcode ? `, ${activePropertyScope.postcode}` : ""}
+            </p>
+            <p className="text-xs text-[#6B7280]">
+              {fromJobParam
+                ? `Opened from Maintenance Job ${fromJobParam}. Only inspections matching this property address are shown.`
+                : "Filtered to inspections matching this property address."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {fromJobIdParam && (
+              <Button asChild type="button" variant="outline" size="sm">
+                <Link href={`/maintenance/${fromJobIdParam}`}>
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Back to {fromJobParam || "Job"}
+                </Link>
               </Button>
-            ) : undefined
-          }
-          toolbarLeft={
-            <div
-              role="tablist"
-              aria-label="Filter inspections by source"
-              className="tabs-scroll-row gap-1.5"
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setClearedPropertyKey(propertyScopeKey)}
             >
-              {(
-                [
-                  { id: "all", label: "All", count: tabCounts.all },
-                  { id: "staff", label: "Staff Inspections", count: tabCounts.staff },
-                  {
-                    id: "questionnaire",
-                    label: "Tenant Questionnaires",
-                    count: tabCounts.questionnaire,
-                  },
-                ] as const
-              ).map((tab) => {
-                const active = activeFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveFilter(tab.id)}
-                    className={cn(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
-                      active
-                        ? "bg-[#0B1F3B] text-white"
-                        : "bg-[#F4EFE6] text-[#2F2F2F] hover:bg-[#EAE2D3]"
-                    )}
-                  >
-                    <span>{tab.label}</span>
-                    <span
-                      className={cn(
-                        "inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
-                        active ? "bg-white/20 text-white" : "bg-white/80 text-[#4B5563]"
-                      )}
-                    >
-                      {tab.count}
-                    </span>
-                  </button>
-                );
-              })}
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Show All Inspections
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Source Filter Tabs (Staff Inspections + Tenant Questionnaires) */}
+      <div
+        role="tablist"
+        aria-label="Filter inspections by source"
+        className="tabs-scroll-row gap-1.5"
+      >
+        {(
+          [
+            { id: "all", label: "All", count: tabCounts.all },
+            { id: "staff", label: "Staff Inspections", count: tabCounts.staff },
+            {
+              id: "questionnaire",
+              label: "Tenant Questionnaires",
+              count: tabCounts.questionnaire,
+            },
+          ] as const
+        ).map((tab) => {
+          const active = activeFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveFilter(tab.id)}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                active
+                  ? "bg-[#0B1F3B] text-white shadow-xs"
+                  : "border border-[#E5E0D8] bg-white text-[#2F2F2F] hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+              )}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={cn(
+                  "inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                  active ? "bg-white/20 text-white" : "bg-[#F4EFE6] text-[#4B5563]"
+                )}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Staff Inspections Table */}
+      {activeFilter !== "questionnaire" && (
+        <Card className="p-5">
+          <DataTable
+            data={filteredStaffInspections}
+            columns={columns}
+            caption="Property inspections schedule"
+            showSearch
+            searchPlaceholder="Search inspection reference, property, unit, or inspector..."
+            isLoading={isTableLoading}
+            emptyTitle="No staff inspections found"
+            emptyDescription={
+              activePropertyScope
+                ? "No staff inspection records match this property address."
+                : "Try adjusting your search criteria or schedule a new inspection."
+            }
+          />
+        </Card>
+      )}
+
+      {/* Tenant Questionnaires & Self-Inspections (reuses single source of truth from Tenants store) */}
+      {activeFilter !== "staff" && (
+        <section aria-labelledby="tenant-questionnaires-section-heading" className="space-y-3">
+          {activeFilter === "all" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div>
+                <h2
+                  id="tenant-questionnaires-section-heading"
+                  className="text-base font-bold text-[#102541]"
+                >
+                  Tenant Questionnaires &amp; Self-Inspections ({scopedTenantInspections.length})
+                </h2>
+                <p className="text-xs text-[#6B7280]">
+                  Completed and pending tenant inspection questionnaires, uploaded photos, electronic
+                  signatures, and downloadable PDF reports.
+                </p>
+              </div>
             </div>
-          }
-        />
-      </Card>
+          )}
+          <TenantInspectionsPanel lockedPropertyQuery={activePropertyScope} />
+        </section>
+      )}
 
       {/* Read-Only Inspection Review Dialog */}
       <Dialog open={reviewItem !== null} onOpenChange={(open) => !open && handleCloseReview()}>

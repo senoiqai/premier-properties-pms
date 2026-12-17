@@ -1,7 +1,13 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useState } from "react";
-import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import {
+  TENANT_INSPECTION_PHOTO_CATEGORIES,
+  formatTenantBranchId,
+  type TenantInspectionPhoto,
+  type TenantInspectionRecord,
+} from "@/features/tenants/lib/tenant-inspections-types";
 import {
   INITIAL_TENANTS_DATA,
   PROPERTY_UNIT_CATALOG,
@@ -132,8 +138,25 @@ export interface UploadTenantDocumentPayload {
   fileSize?: string;
 }
 
+export interface SubmitTenantInspectionPayload {
+  existingInspectionId?: string;
+  tenantId: string;
+  propertyId: string;
+  propertyAddress: string;
+  tenantName: string;
+  tenantEmail: string;
+  tenantPhoneCountryCode: string;
+  tenantPhone: string;
+  inspectionDateTime: string;
+  photos: TenantInspectionPhoto[];
+  maintenanceNotes: string;
+  signatureName: string;
+  signatureDataUrl: string;
+}
+
 interface TenantsStoreContextValue {
   tenants: TenantRecord[];
+  tenantInspections: TenantInspectionRecord[];
   getTenantById: (tenantId: string) => TenantRecord | undefined;
   addTenant: (payload: CreateTenantPayload) => TenantRecord;
   updateTenantProfile: (tenantId: string, payload: UpdateTenantProfilePayload) => void;
@@ -144,6 +167,10 @@ interface TenantsStoreContextValue {
   uploadTenantDocument: (tenantId: string, payload: UploadTenantDocumentPayload) => void;
   upsertTenancyAgreement: (tenantId: string, payload: TenancyAgreementUploadInput) => void;
   removeTenancyAgreement: (tenantId: string) => void;
+  initiateTenantInspection: (tenantId: string) => TenantInspectionRecord | null;
+  submitTenantInspection: (
+    payload: SubmitTenantInspectionPayload
+  ) => Promise<{ ok: boolean; inspection?: TenantInspectionRecord; error?: string }>;
 }
 
 const TenantsStoreContext = createContext<TenantsStoreContextValue | null>(null);
@@ -169,6 +196,36 @@ function todayUkLabel(): string {
 
 export function TenantsStoreProvider({ children }: { children: React.ReactNode }) {
   const [tenants, setTenants] = useState<TenantRecord[]>(INITIAL_TENANTS_DATA);
+  const [tenantInspections, setTenantInspections] = useState<TenantInspectionRecord[]>(() => {
+    // Seed 1 pending inspection linked to an existing active tenant (no fabricated completed submissions)
+    const firstActive = INITIAL_TENANTS_DATA.find((t) => t.status === "Active");
+    if (!firstActive) return [];
+    const fullAddress = `${firstActive.placement.unitName}, ${firstActive.placement.propertyName}, ${firstActive.placement.postcode}`;
+    return [
+      {
+        id: "tins-pending-1",
+        reference: "TINS-2026-0001",
+        tenantId: firstActive.id,
+        tenantCode: firstActive.tenantCode,
+        tenantName: firstActive.profile.fullName,
+        tenantEmail: firstActive.profile.email,
+        tenantPhoneCountryCode: "+44",
+        tenantPhone: firstActive.profile.phone,
+        propertyId: firstActive.placement.propertyId,
+        propertyAddress: fullAddress,
+        branchId: formatTenantBranchId(firstActive.placement.branch),
+        branchName: firstActive.placement.branch,
+        inspectionDateTime: "",
+        submittedAt: null,
+        status: "Pending",
+        photos: [],
+        maintenanceNotes: "",
+        signatureName: "",
+        signatureDataUrl: null,
+        persistenceMode: "session_preview",
+      },
+    ];
+  });
 
   const getTenantById = useCallback(
     (tenantId: string) => {
@@ -602,10 +659,147 @@ export function TenantsStoreProvider({ children }: { children: React.ReactNode }
     );
   }, []);
 
+  const initiateTenantInspection = useCallback(
+    (tenantId: string): TenantInspectionRecord | null => {
+      const tenant = tenants.find((t) => t.id === tenantId);
+      if (!tenant) return null;
+      const seq = tenantInspections.length + 1;
+      const reference = `TINS-${new Date().getFullYear()}-${String(seq).padStart(4, "0")}`;
+      const fullAddress = `${tenant.placement.unitName}, ${tenant.placement.propertyName}, ${tenant.placement.postcode}`;
+      const record: TenantInspectionRecord = {
+        id: `tins-${Date.now()}-${seq}`,
+        reference,
+        tenantId: tenant.id,
+        tenantCode: tenant.tenantCode,
+        tenantName: tenant.profile.fullName,
+        tenantEmail: tenant.profile.email,
+        tenantPhoneCountryCode: "+44",
+        tenantPhone: tenant.profile.phone,
+        propertyId: tenant.placement.propertyId,
+        propertyAddress: fullAddress,
+        branchId: formatTenantBranchId(tenant.placement.branch),
+        branchName: tenant.placement.branch,
+        inspectionDateTime: "",
+        submittedAt: null,
+        status: "Pending",
+        photos: [],
+        maintenanceNotes: "",
+        signatureName: "",
+        signatureDataUrl: null,
+        persistenceMode: "session_preview",
+      };
+      setTenantInspections((prev) => [record, ...prev]);
+      return record;
+    },
+    [tenants, tenantInspections.length]
+  );
+
+  const submitTenantInspection = useCallback(
+    async (
+      payload: SubmitTenantInspectionPayload
+    ): Promise<{ ok: boolean; inspection?: TenantInspectionRecord; error?: string }> => {
+      const tenant = tenants.find((t) => t.id === payload.tenantId);
+      if (!tenant) {
+        return { ok: false, error: "Selected tenant record could not be found." };
+      }
+
+      const missingCategories = TENANT_INSPECTION_PHOTO_CATEGORIES.filter(
+        (cat) => !payload.photos.some((p) => p.category === cat.id)
+      );
+      if (missingCategories.length > 0) {
+        return {
+          ok: false,
+          error: `Missing required photo categories: ${missingCategories
+            .map((c) => c.shortLabel)
+            .join(", ")}.`,
+        };
+      }
+
+      if (!payload.signatureName.trim() || !payload.signatureDataUrl) {
+        return {
+          ok: false,
+          error: "Tenant electronic signature and signer name are required.",
+        };
+      }
+
+      let persistenceMode: TenantInspectionRecord["persistenceMode"] = "session_preview";
+      let persistedId =
+        payload.existingInspectionId ??
+        `tins-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      if (!IS_MOCK_MODE) {
+        try {
+          const apiRes = await apiRequest<{ id?: string }>("/inspections", {
+            method: "POST",
+            body: {
+              propertyId: payload.propertyId,
+              branchId: formatTenantBranchId(tenant.placement.branch),
+              type: "Tenant Self-Inspection",
+              inspectorName: payload.tenantName.trim(),
+              scheduledDate: payload.inspectionDateTime.slice(0, 10),
+              summary: payload.maintenanceNotes.trim() || "None",
+            },
+          });
+          persistenceMode = "api";
+          if (apiRes?.id) persistedId = apiRes.id;
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Backend inspection API rejected the submission.",
+          };
+        }
+      }
+
+      const existing = payload.existingInspectionId
+        ? tenantInspections.find((i) => i.id === payload.existingInspectionId)
+        : undefined;
+      const reference =
+        existing?.reference ??
+        `TINS-${new Date().getFullYear()}-${String(tenantInspections.length + 1).padStart(4, "0")}`;
+
+      const completedRecord: TenantInspectionRecord = {
+        id: persistedId,
+        reference,
+        tenantId: tenant.id,
+        tenantCode: tenant.tenantCode,
+        tenantName: payload.tenantName.trim(),
+        tenantEmail: payload.tenantEmail.trim(),
+        tenantPhoneCountryCode: payload.tenantPhoneCountryCode || "+44",
+        tenantPhone: payload.tenantPhone.trim(),
+        propertyId: payload.propertyId || tenant.placement.propertyId,
+        propertyAddress: payload.propertyAddress.trim(),
+        branchId: formatTenantBranchId(tenant.placement.branch),
+        branchName: tenant.placement.branch,
+        inspectionDateTime: payload.inspectionDateTime,
+        submittedAt: new Date().toISOString(),
+        status: "Completed",
+        photos: payload.photos,
+        maintenanceNotes: payload.maintenanceNotes.trim() || "None",
+        signatureName: payload.signatureName.trim(),
+        signatureDataUrl: payload.signatureDataUrl,
+        persistenceMode,
+      };
+
+      setTenantInspections((prev) => {
+        if (existing) {
+          return prev.map((item) => (item.id === existing.id ? completedRecord : item));
+        }
+        return [completedRecord, ...prev];
+      });
+
+      return { ok: true, inspection: completedRecord };
+    },
+    [tenants, tenantInspections]
+  );
+
   return (
     <TenantsStoreContext.Provider
       value={{
         tenants,
+        tenantInspections,
         getTenantById,
         addTenant,
         updateTenantProfile,
@@ -616,6 +810,8 @@ export function TenantsStoreProvider({ children }: { children: React.ReactNode }
         uploadTenantDocument,
         upsertTenancyAgreement,
         removeTenancyAgreement,
+        initiateTenantInspection,
+        submitTenantInspection,
       }}
     >
       {children}

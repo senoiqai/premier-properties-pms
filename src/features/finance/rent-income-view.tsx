@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  Banknote,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,9 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Filter,
+  Pencil,
+  Plus,
   Receipt,
   Search,
 } from "lucide-react";
@@ -28,6 +32,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/state-views";
+import { PermissionGate } from "@/components/shared/permission-gate";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   exportRowsToCsv,
   triggerMockPdfDownload,
@@ -52,6 +58,7 @@ import {
   isWithinDateRange,
   roundCurrency,
   type DateRangePreset,
+  type FinanceBranch,
   type PaymentMethod,
   type RentIncomeRecord,
 } from "@/features/finance/data/finance-module-data";
@@ -62,23 +69,65 @@ type RentSubTab = "all" | "unreceipted" | "overdue" | "paid" | "council";
 const PAGE_SIZE = 5;
 
 export function RentIncomeView() {
-  const { rentRecords, payoutRecords, expenseRecords, recordRentPayment } =
-    useFinanceStore();
+  const {
+    rentRecords,
+    payoutRecords,
+    expenseRecords,
+    recordRentPayment,
+    bulkMarkRentMoneyReceived,
+    updateRentRecordPayment,
+    addRentIncomeRecord,
+  } = useFinanceStore();
+  const { can } = usePermissions();
+  const canWriteFinance = can("finance:write");
 
   const [subTab, setSubTab] = useState<RentSubTab>("all");
+  const [showFilters, setShowFilters] = useState(true);
   const [datePresetDraft, setDatePresetDraft] =
-    useState<DateRangePreset>("apr_nov_2026");
+    useState<DateRangePreset>("all_2026");
   const [branchDraft, setBranchDraft] = useState("All");
   const [propertyDraft, setPropertyDraft] = useState("All");
+  const [councilDraft, setCouncilDraft] = useState("All");
   const [statusDraft, setStatusDraft] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [appliedDatePreset, setAppliedDatePreset] =
-    useState<DateRangePreset>("apr_nov_2026");
+    useState<DateRangePreset>("all_2026");
   const [appliedBranch, setAppliedBranch] = useState("All");
   const [appliedProperty, setAppliedProperty] = useState("All");
+  const [appliedCouncil, setAppliedCouncil] = useState("All");
   const [appliedStatus, setAppliedStatus] = useState("All");
   const [page, setPage] = useState(1);
+
+  // Row selection for bulk Money Received
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkPayDate, setBulkPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bulkPayMethod, setBulkPayMethod] = useState<PaymentMethod>("Council BACS");
+  const [bulkPayNotes, setBulkPayNotes] = useState("");
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const filterFormRef = useRef<HTMLFormElement | null>(null);
+
+  // Edit individual partial payment modal
+  const [editRecordId, setEditRecordId] = useState<string | null>(null);
+  const [editAmountReceived, setEditAmountReceived] = useState("");
+  const [editPayDate, setEditPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [editPayMethod, setEditPayMethod] = useState<PaymentMethod>("Council BACS");
+  const [editPayRef, setEditPayRef] = useState("");
+  const [editPayNotes, setEditPayNotes] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Add Income Record modal
+  const [addIncomeOpen, setAddIncomeOpen] = useState(false);
+  const [addPayerType, setAddPayerType] = useState<"Council" | "Tenant">("Council");
+  const [addPayerName, setAddPayerName] = useState("");
+  const [addPropertyId, setAddPropertyId] = useState(FINANCE_PROPERTIES[0]?.propertyId ?? "prop-001");
+  const [addUnitName, setAddUnitName] = useState("Unit 1");
+  const [addRentPeriod, setAddRentPeriod] = useState("December 2026");
+  const [addDueDate, setAddDueDate] = useState("2026-12-01");
+  const [addAmountDue, setAddAmountDue] = useState("");
+  const [addAmountPaid, setAddAmountPaid] = useState("0");
+  const [addIncomeError, setAddIncomeError] = useState<string | null>(null);
 
   // Detail & Record Payment modal
   const [activeRecordId, setActiveRecordId] = useState<string | null>(null);
@@ -94,26 +143,45 @@ export function RentIncomeView() {
     [rentRecords, activeRecordId]
   );
 
+  const editRecord = useMemo(
+    () => rentRecords.find((r) => r.id === editRecordId) ?? null,
+    [rentRecords, editRecordId]
+  );
+
+  const councilOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of rentRecords) {
+      if (r.payerType === "Council" && r.tenantOrCouncilName.trim()) {
+        names.add(r.tenantOrCouncilName.trim());
+      }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [rentRecords]);
+
   const handleApplyFilters = (e?: React.FormEvent) => {
     e?.preventDefault();
     setAppliedDatePreset(datePresetDraft);
     setAppliedBranch(branchDraft);
     setAppliedProperty(propertyDraft);
+    setAppliedCouncil(councilDraft);
     setAppliedStatus(statusDraft);
     setPage(1);
   };
 
   const handleReset = () => {
-    setDatePresetDraft("apr_nov_2026");
+    setDatePresetDraft("all_2026");
     setBranchDraft("All");
     setPropertyDraft("All");
+    setCouncilDraft("All");
     setStatusDraft("All");
-    setAppliedDatePreset("apr_nov_2026");
+    setAppliedDatePreset("all_2026");
     setAppliedBranch("All");
     setAppliedProperty("All");
+    setAppliedCouncil("All");
     setAppliedStatus("All");
     setSearchQuery("");
     setSubTab("all");
+    setSelectedIds([]);
     setPage(1);
   };
 
@@ -122,6 +190,7 @@ export function RentIncomeView() {
     return rentRecords.filter((rec) => {
       if (appliedBranch !== "All" && rec.branch !== appliedBranch) return false;
       if (appliedProperty !== "All" && rec.propertyId !== appliedProperty) return false;
+      if (appliedCouncil !== "All" && rec.tenantOrCouncilName !== appliedCouncil) return false;
       if (appliedStatus !== "All" && rec.status !== appliedStatus) return false;
       if (!isWithinDateRange(rec.dueDate, appliedDatePreset, "", "")) return false;
 
@@ -144,6 +213,7 @@ export function RentIncomeView() {
     rentRecords,
     appliedBranch,
     appliedProperty,
+    appliedCouncil,
     appliedStatus,
     appliedDatePreset,
     searchQuery,
@@ -190,6 +260,192 @@ export function RentIncomeView() {
   const safePage = Math.min(page, totalPages);
   const startIdx = (safePage - 1) * PAGE_SIZE;
   const pageItems = tabFiltered.slice(startIdx, startIdx + PAGE_SIZE);
+
+  // Scoped selection across all pages of tabFiltered
+  const tabFilteredIdSet = useMemo(() => new Set(tabFiltered.map((r) => r.id)), [tabFiltered]);
+  const effectiveSelectedIds = useMemo(
+    () => selectedIds.filter((id) => tabFilteredIdSet.has(id)),
+    [selectedIds, tabFilteredIdSet]
+  );
+  const effectiveSelectedIdSet = useMemo(
+    () => new Set(effectiveSelectedIds),
+    [effectiveSelectedIds]
+  );
+  const effectiveSelectedRecords = useMemo(
+    () => tabFiltered.filter((r) => effectiveSelectedIdSet.has(r.id)),
+    [tabFiltered, effectiveSelectedIdSet]
+  );
+  const allFilteredSelected =
+    tabFiltered.length > 0 && effectiveSelectedIds.length === tabFiltered.length;
+  const someFilteredSelected =
+    effectiveSelectedIds.length > 0 && effectiveSelectedIds.length < tabFiltered.length;
+
+  const selectedOutstandingTotal = useMemo(
+    () =>
+      roundCurrency(
+        effectiveSelectedRecords.reduce((sum, r) => sum + calcRentBalance(r), 0)
+      ),
+    [effectiveSelectedRecords]
+  );
+  const selectedUnpaidCount = useMemo(
+    () => effectiveSelectedRecords.filter((r) => calcRentBalance(r) > 0).length,
+    [effectiveSelectedRecords]
+  );
+
+  const handleToggleSelectAll = () => {
+    if (allFilteredSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(tabFiltered.map((r) => r.id));
+    }
+  };
+
+  const handleToggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const scoped = prev.filter((item) => tabFilteredIdSet.has(item));
+      return scoped.includes(id)
+        ? scoped.filter((item) => item !== id)
+        : [...scoped, id];
+    });
+  };
+
+  const openBulkConfirmDialog = () => {
+    if (!canWriteFinance || effectiveSelectedIds.length === 0) return;
+    setBulkError(null);
+    setBulkPayDate(new Date().toISOString().slice(0, 10));
+    const hasCouncil = effectiveSelectedRecords.some((r) => r.payerType === "Council");
+    setBulkPayMethod(hasCouncil ? "Council BACS" : "Bank Transfer (BACS)");
+    setBulkPayNotes("");
+    setBulkConfirmOpen(true);
+  };
+
+  const handleConfirmBulkMoneyReceived = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWriteFinance) return;
+    setBulkError(null);
+
+    const result = bulkMarkRentMoneyReceived(effectiveSelectedIds, {
+      paymentDate: bulkPayDate,
+      method: bulkPayMethod,
+      notes: bulkPayNotes,
+    });
+
+    if (!result.ok) {
+      setBulkError(result.error ?? "Unable to apply bulk payment.");
+      return;
+    }
+
+    setBulkConfirmOpen(false);
+    setSelectedIds([]);
+    toast.success(
+      `Marked ${result.updatedCount} ${result.updatedCount === 1 ? "record" : "records"} as Paid / Receipted (${formatGbp(result.totalReceived, true)} received)${result.skippedCount > 0 ? ` · ${result.skippedCount} already paid skipped` : ""}`
+    );
+  };
+
+  const openEditModal = (rec: RentIncomeRecord) => {
+    if (!canWriteFinance) return;
+    setEditRecordId(rec.id);
+    setEditAmountReceived(rec.amountPaid > 0 ? String(rec.amountPaid) : "");
+    setEditPayDate(new Date().toISOString().slice(0, 10));
+    setEditPayMethod(rec.payerType === "Council" ? "Council BACS" : "Bank Transfer (BACS)");
+    setEditPayRef("");
+    setEditPayNotes("");
+    setEditError(null);
+  };
+
+  const handleSaveEditPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWriteFinance || !editRecord) return;
+    setEditError(null);
+
+    const trimmed = editAmountReceived.trim();
+    const parsed = trimmed === "" ? 0 : Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setEditError("Enter a valid non-negative amount received.");
+      return;
+    }
+
+    const result = updateRentRecordPayment(editRecord.id, {
+      totalAmountReceived: parsed,
+      paymentDate: editPayDate,
+      method: editPayMethod,
+      reference: editPayRef,
+      notes: editPayNotes,
+    });
+
+    if (!result.ok) {
+      setEditError(result.error ?? "Unable to update payment.");
+      return;
+    }
+
+    const remaining = roundCurrency(Math.max(0, editRecord.amountDue - parsed));
+    toast.success(
+      remaining === 0
+        ? `${editRecord.invoiceNumber} updated to Paid / Receipted (£0.00 balance)`
+        : parsed > 0
+          ? `${editRecord.invoiceNumber} updated to Part-paid (${formatGbp(parsed, true)} received, ${formatGbp(remaining, true)} remaining)`
+          : `${editRecord.invoiceNumber} updated (${formatGbp(remaining, true)} outstanding)`
+    );
+    setEditRecordId(null);
+  };
+
+  const handleAddIncomeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWriteFinance) return;
+    setAddIncomeError(null);
+
+    const prop = FINANCE_PROPERTIES.find((p) => p.propertyId === addPropertyId);
+    const parsedDue = Number(addAmountDue);
+    const parsedPaid = addAmountPaid.trim() === "" ? 0 : Number(addAmountPaid);
+
+    if (!prop) {
+      setAddIncomeError("Select a property.");
+      return;
+    }
+    if (!Number.isFinite(parsedDue) || parsedDue <= 0) {
+      setAddIncomeError("Enter a valid positive rent amount due.");
+      return;
+    }
+    if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
+      setAddIncomeError("Enter a valid initial amount received (£0 or more).");
+      return;
+    }
+
+    const result = addRentIncomeRecord({
+      tenantOrCouncilName: addPayerName,
+      payerType: addPayerType,
+      propertyId: prop.propertyId,
+      propertyName: prop.propertyName,
+      unitName: addUnitName,
+      branch: prop.branch as FinanceBranch,
+      rentPeriod: addRentPeriod,
+      dueDate: addDueDate,
+      amountDue: parsedDue,
+      amountPaid: parsedPaid,
+    });
+
+    if (!result.ok || !result.record) {
+      setAddIncomeError(result.error ?? "Unable to create income record.");
+      return;
+    }
+
+    setAddIncomeOpen(false);
+    setAddPayerName("");
+    setAddAmountDue("");
+    setAddAmountPaid("0");
+    setPage(1);
+    toast.success(
+      `Created rent income record ${result.record.invoiceNumber} for ${result.record.tenantOrCouncilName}`
+    );
+  };
+
+  const activeFilterCount =
+    (appliedBranch !== "All" ? 1 : 0) +
+    (appliedProperty !== "All" ? 1 : 0) +
+    (appliedCouncil !== "All" ? 1 : 0) +
+    (appliedStatus !== "All" ? 1 : 0) +
+    (appliedDatePreset !== "all_2026" ? 1 : 0) +
+    (searchQuery.trim() ? 1 : 0);
 
   const openRecordModal = (rec: RentIncomeRecord) => {
     const balance = calcRentBalance(rec);
@@ -420,13 +676,34 @@ export function RentIncomeView() {
         })}
       </div>
 
-      {/* Filters Card */}
+      {/* 3 KPI Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <SummaryMetricCard
+          icon={<Coins className="h-7 w-7 text-[#0D203B]" aria-hidden="true" />}
+          label="Total Rent Due"
+          value={formatGbp(kpis.totalRentDue)}
+        />
+        <SummaryMetricCard
+          icon={<CheckCircle2 className="h-7 w-7 text-[#16A34A]" aria-hidden="true" />}
+          label="Total Collected"
+          value={formatGbp(kpis.totalCollected)}
+        />
+        <SummaryMetricCard
+          icon={<AlertCircle className="h-7 w-7 text-[#B91C1C]" aria-hidden="true" />}
+          label="Outstanding Arrears"
+          value={formatGbp(kpis.outstandingArrears)}
+        />
+      </div>
+
+      {/* Filters Card (immediately below summary cards, collapsible via Filter button) */}
+      {showFilters && (
       <form
+        ref={filterFormRef}
         onSubmit={handleApplyFilters}
         className="space-y-3 rounded-xl border border-[#E5E0D8] bg-white px-5 py-4 shadow-xs"
       >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
-          <div className="space-y-1 md:col-span-3">
+          <div className="space-y-1 md:col-span-2">
             <label htmlFor="ri-date" className="block text-xs font-medium text-[#222222]">
               Date Range
             </label>
@@ -436,10 +713,29 @@ export function RentIncomeView() {
               onChange={(e) => setDatePresetDraft(e.target.value as DateRangePreset)}
               className={selectClass}
             >
+              <option value="all_2026">Full Year 2026</option>
               <option value="apr_nov_2026">01 Apr 2026 – 30 Nov 2026</option>
               <option value="q4_2026">01 Oct 2026 – 31 Dec 2026</option>
               <option value="nov_2026">01 Nov 2026 – 30 Nov 2026</option>
-              <option value="all_2026">Full Year 2026</option>
+            </select>
+          </div>
+
+          <div className="space-y-1 md:col-span-2">
+            <label htmlFor="ri-council" className="block text-xs font-medium text-[#222222]">
+              Council
+            </label>
+            <select
+              id="ri-council"
+              value={councilDraft}
+              onChange={(e) => setCouncilDraft(e.target.value)}
+              className={selectClass}
+            >
+              <option value="All">All Councils</option>
+              {councilOptions.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -462,7 +758,7 @@ export function RentIncomeView() {
             </select>
           </div>
 
-          <div className="space-y-1 md:col-span-3">
+          <div className="space-y-1 md:col-span-2">
             <label htmlFor="ri-property" className="block text-xs font-medium text-[#222222]">
               Property
             </label>
@@ -537,32 +833,51 @@ export function RentIncomeView() {
           />
         </div>
       </form>
-
-      {/* 3 KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <SummaryMetricCard
-          icon={<Coins className="h-7 w-7 text-[#0D203B]" aria-hidden="true" />}
-          label="Total Rent Due"
-          value={formatGbp(kpis.totalRentDue)}
-        />
-        <SummaryMetricCard
-          icon={<CheckCircle2 className="h-7 w-7 text-[#16A34A]" aria-hidden="true" />}
-          label="Total Collected"
-          value={formatGbp(kpis.totalCollected)}
-        />
-        <SummaryMetricCard
-          icon={<AlertCircle className="h-7 w-7 text-[#B91C1C]" aria-hidden="true" />}
-          label="Outstanding Arrears"
-          value={formatGbp(kpis.outstandingArrears)}
-        />
-      </div>
+      )}
 
       {/* Rent Income / Council Invoices Table Card */}
       <section className="rounded-xl border border-[#E5E0D8] bg-white p-6 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-[#222222]">
-            {subTab === "council" ? "Council Invoices" : "Rent Income Records"}
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-base font-bold text-[#222222]">
+              {subTab === "council" ? "Council Invoices" : "Rent Income Records"}
+            </h2>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowFilters((prev) => !prev)}
+              aria-expanded={showFilters}
+              className={cn(
+                "h-8 border-[#DCD6CC] px-3 text-xs font-semibold",
+                showFilters
+                  ? "border-[#0D203B] bg-[#0D203B] text-white hover:bg-[#17335C] hover:text-white"
+                  : "bg-white text-[#222222] hover:bg-[#FAF8F4]"
+              )}
+            >
+              <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+              Filter
+              {activeFilterCount > 0 && (
+                <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#B89256] px-1 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </Button>
+            <PermissionGate permission="finance:write">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setAddIncomeError(null);
+                  setAddIncomeOpen(true);
+                }}
+                className="h-8 bg-[#0D203B] px-3 text-xs font-semibold text-white hover:bg-[#17335C]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#B89256]" aria-hidden="true" />
+                Add Income Record
+              </Button>
+            </PermissionGate>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -589,6 +904,53 @@ export function RentIncomeView() {
           </div>
         </div>
 
+        {/* Bulk Selection Action Bar (Money Received) */}
+        {effectiveSelectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#B89256]/45 bg-[#FAF8F4] px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#222222]">
+              <span className="inline-flex items-center rounded-full bg-[#0D203B] px-2.5 py-0.5 font-semibold text-white tabular-nums">
+                {effectiveSelectedIds.length} selected
+              </span>
+              <span>
+                Outstanding balance across selected:{" "}
+                <strong className="text-[#0D203B] tabular-nums">
+                  {formatGbp(selectedOutstandingTotal, true)}
+                </strong>
+                {selectedUnpaidCount < effectiveSelectedIds.length && (
+                  <span className="text-[#666666]">
+                    {" "}
+                    ({selectedUnpaidCount} unpaid,{" "}
+                    {effectiveSelectedIds.length - selectedUnpaidCount} already paid)
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PermissionGate permission="finance:write">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={selectedUnpaidCount === 0}
+                  onClick={openBulkConfirmDialog}
+                  className="h-8 bg-[#16A34A] px-3.5 text-xs font-semibold text-white hover:bg-[#15803D]"
+                >
+                  <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+                  Money Received
+                </Button>
+              </PermissionGate>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedIds([])}
+                className="h-8 border-[#DCD6CC] bg-white px-3 text-xs font-semibold text-[#222222]"
+              >
+                Clear Selection
+              </Button>
+            </div>
+          </div>
+        )}
+
         {pageItems.length === 0 ? (
           <EmptyState
             icon={<Coins className="h-6 w-6" />}
@@ -602,72 +964,121 @@ export function RentIncomeView() {
           />
         ) : (
           <div className="overflow-x-auto rounded-lg border border-[#E5E7EB]">
-            <table className="w-full border-collapse text-left text-sm">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[#E5E7EB] bg-[#F3F4F6] text-[#222222]">
-                  <th className="px-4 py-3 font-semibold">Invoice No</th>
-                  <th className="px-4 py-3 font-semibold">
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someFilteredSelected;
+                        }}
+                        onChange={handleToggleSelectAll}
+                        aria-label="Select all matching rent income records"
+                        className="h-4 w-4 rounded border-[#9CA3AF] accent-[#0D203B] cursor-pointer"
+                      />
+                      <span>Invoice Number</span>
+                    </label>
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold">
                     {subTab === "council" ? "Council Name" : "Tenant / Council"}
                   </th>
-                  <th className="px-4 py-3 text-center font-semibold">Property / Unit</th>
-                  <th className="px-4 py-3 text-center font-semibold">Rent Period</th>
-                  <th className="px-4 py-3 text-right font-semibold">Amount Due</th>
-                  <th className="px-4 py-3 text-right font-semibold">
-                    {subTab === "council" ? "Amount Received" : "Amount Paid"}
+                  <th className="px-3 py-2.5 text-center font-semibold">Property / Unit</th>
+                  <th className="px-3 py-2.5 text-center font-semibold whitespace-nowrap">
+                    Rent Period
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold">Balance</th>
-                  <th className="px-4 py-3 text-center font-semibold">Status</th>
-                  <th className="px-4 py-3 text-center font-semibold">Actions</th>
+                  <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Amount Due
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Amount Received
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Balance
+                  </th>
+                  <th className="px-3 py-2.5 text-center font-semibold">Status</th>
+                  <th className="px-3 py-2.5 text-center font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF0F4]">
                 {pageItems.map((rec) => {
                   const balance = calcRentBalance(rec);
+                  const isSelected = effectiveSelectedIdSet.has(rec.id);
                   return (
-                    <tr key={rec.id} className="transition-colors hover:bg-[#FAF8F4]">
-                      <td className="px-4 py-3.5 font-semibold text-[#0D203B] whitespace-nowrap">
-                        {rec.invoiceNumber}
+                    <tr
+                      key={rec.id}
+                      className={cn(
+                        "transition-colors hover:bg-[#FAF8F4]",
+                        isSelected && "bg-[#FAF8F4]/90"
+                      )}
+                    >
+                      <td className="px-3 py-3 font-semibold text-[#0D203B] whitespace-nowrap">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleToggleSelectRow(rec.id)}
+                            aria-label={`Select invoice ${rec.invoiceNumber}`}
+                            className="h-4 w-4 rounded border-[#9CA3AF] accent-[#0D203B] cursor-pointer"
+                          />
+                          <span>{rec.invoiceNumber}</span>
+                        </label>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-3 py-3">
                         <span className="font-medium text-[#222222]">
                           {rec.tenantOrCouncilName}
                         </span>
-                        <span className="block text-xs text-[#666666]">
+                        <span className="block text-[11px] text-[#666666]">
                           ({rec.payerType})
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 text-center text-[#222222]">
+                      <td className="px-3 py-3 text-center text-[#222222]">
                         {rec.propertyName} – {rec.unitName}
                       </td>
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap text-[#222222]">
+                      <td className="px-3 py-3 text-center whitespace-nowrap text-[#222222]">
                         {rec.rentPeriod}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-medium text-[#222222] whitespace-nowrap">
+                      <td className="px-3 py-3 text-right font-medium text-[#222222] whitespace-nowrap tabular-nums">
                         {formatGbp(rec.amountDue)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-medium text-[#16A34A] whitespace-nowrap">
+                      <td className="px-3 py-3 text-right font-medium text-[#16A34A] whitespace-nowrap tabular-nums">
                         {formatGbp(rec.amountPaid)}
                       </td>
                       <td
                         className={cn(
-                          "px-4 py-3.5 text-right font-semibold whitespace-nowrap",
+                          "px-3 py-3 text-right font-semibold whitespace-nowrap tabular-nums",
                           balance > 0 ? "text-[#B91C1C]" : "text-[#666666]"
                         )}
                       >
                         {formatGbp(balance)}
                       </td>
-                      <td className="px-4 py-3.5 text-center">
+                      <td className="px-3 py-3 text-center">
                         <FinanceStatusBadge status={rec.status} />
                       </td>
-                      <td className="px-4 py-3.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => openRecordModal(rec)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#0D203B] cursor-pointer"
-                        >
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                          View
-                        </button>
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openRecordModal(rec)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#0D203B] cursor-pointer"
+                          >
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            View
+                          </button>
+                          <PermissionGate permission="finance:write">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(rec)}
+                              aria-label={`Edit payment for ${rec.invoiceNumber}`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#0D203B] hover:text-[#B89256] cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              Edit
+                            </button>
+                          </PermissionGate>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -953,6 +1364,522 @@ export function RentIncomeView() {
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk Money Received Confirmation Dialog */}
+      <Dialog
+        open={bulkConfirmOpen}
+        onOpenChange={(open) => {
+          setBulkConfirmOpen(open);
+          if (!open) setBulkError(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[#0D203B]">
+              <Banknote className="h-5 w-5 text-[#16A34A]" aria-hidden="true" />
+              Confirm Bulk Money Received
+            </DialogTitle>
+            <DialogDescription>
+              Mark {selectedUnpaidCount} selected unpaid{" "}
+              {selectedUnpaidCount === 1 ? "record" : "records"} as{" "}
+              <strong>Paid / Receipted</strong> with £0.00 remaining balance. Unselected records
+              will not be modified.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmBulkMoneyReceived} className="space-y-4">
+            {bulkError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+              >
+                {bulkError}
+              </div>
+            )}
+
+            <div className="rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[#666666]">Selected Records to Pay</span>
+                <span className="font-bold text-[#0D203B]">{selectedUnpaidCount}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#666666]">Total Amount Received</span>
+                <span className="font-bold text-[#16A34A] tabular-nums">
+                  {formatGbp(selectedOutstandingTotal, true)}
+                </span>
+              </div>
+              <div className="border-t border-[#E5E0D8] pt-2">
+                <p className="mb-1 font-semibold text-[#222222]">Included Invoices:</p>
+                <ul className="space-y-1 text-[11px] text-[#4B5563]">
+                  {effectiveSelectedRecords
+                    .filter((r) => calcRentBalance(r) > 0)
+                    .slice(0, 6)
+                    .map((r) => (
+                      <li key={r.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          <strong className="text-[#0D203B]">{r.invoiceNumber}</strong> ·{" "}
+                          {r.propertyName} ({r.tenantOrCouncilName})
+                        </span>
+                        <span className="shrink-0 font-semibold text-[#16A34A] tabular-nums">
+                          {formatGbp(calcRentBalance(r), true)}
+                        </span>
+                      </li>
+                    ))}
+                  {selectedUnpaidCount > 6 && (
+                    <li className="italic text-[#666666]">
+                      + {selectedUnpaidCount - 6} more selected{" "}
+                      {selectedUnpaidCount - 6 === 1 ? "record" : "records"}
+                    </li>
+                  )}
+                </ul>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="bulk-pay-date" className="text-xs font-semibold">
+                  Payment Date *
+                </Label>
+                <Input
+                  id="bulk-pay-date"
+                  type="date"
+                  value={bulkPayDate}
+                  onChange={(e) => setBulkPayDate(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="bulk-pay-method" className="text-xs font-semibold">
+                  Payment Method
+                </Label>
+                <select
+                  id="bulk-pay-method"
+                  value={bulkPayMethod}
+                  onChange={(e) => setBulkPayMethod(e.target.value as PaymentMethod)}
+                  className={selectClass}
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="bulk-pay-notes" className="text-xs font-semibold">
+                Payment Reference / Notes (Optional)
+              </Label>
+              <Input
+                id="bulk-pay-notes"
+                placeholder="e.g. Council BACS batch remittance #4021"
+                value={bulkPayNotes}
+                onChange={(e) => setBulkPayNotes(e.target.value)}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setBulkConfirmOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="bg-[#16A34A] text-white hover:bg-[#15803D]"
+              >
+                <Banknote className="h-4 w-4" aria-hidden="true" />
+                Confirm Money Received
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Individual Payment / Partial Payment Dialog */}
+      <Dialog
+        open={editRecord !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditRecordId(null);
+            setEditError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          {editRecord &&
+            (() => {
+              const parsedInput =
+                editAmountReceived.trim() === "" ? 0 : Number(editAmountReceived);
+              const safeAmount =
+                Number.isFinite(parsedInput) && parsedInput >= 0
+                  ? Math.min(editRecord.amountDue, roundCurrency(parsedInput))
+                  : 0;
+              const liveRemaining = roundCurrency(
+                Math.max(0, editRecord.amountDue - safeAmount)
+              );
+              const liveStatus: RentIncomeRecord["status"] =
+                liveRemaining === 0
+                  ? "Paid / Receipted"
+                  : safeAmount > 0
+                    ? "Part-paid"
+                    : editRecord.payerType === "Council"
+                      ? "Awaiting Council Payment"
+                      : "Unreceipted";
+
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle className="flex flex-wrap items-center gap-2 text-[#0D203B]">
+                      <span>Edit Payment — {editRecord.invoiceNumber}</span>
+                    </DialogTitle>
+                    <DialogDescription>
+                      {editRecord.propertyName} – {editRecord.unitName} ·{" "}
+                      {editRecord.tenantOrCouncilName} ({editRecord.rentPeriod})
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <form onSubmit={handleSaveEditPayment} className="space-y-4">
+                    {editError && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+                      >
+                        {editError}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-3 gap-2.5 rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] p-3 text-center">
+                      <div>
+                        <p className="text-[11px] text-[#666666]">Rent Due</p>
+                        <p className="mt-0.5 text-sm font-bold text-[#222222] tabular-nums">
+                          {formatGbp(editRecord.amountDue, true)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#666666]">Amount Received</p>
+                        <p className="mt-0.5 text-sm font-bold text-[#16A34A] tabular-nums">
+                          {formatGbp(safeAmount, true)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#666666]">Remaining Balance</p>
+                        <p
+                          className={cn(
+                            "mt-0.5 text-sm font-bold tabular-nums",
+                            liveRemaining > 0 ? "text-[#B91C1C]" : "text-[#16A34A]"
+                          )}
+                        >
+                          {formatGbp(liveRemaining, true)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label
+                          htmlFor="edit-amount-received"
+                          className="text-xs font-semibold text-[#222222]"
+                        >
+                          Amount Received (£) *
+                        </Label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditAmountReceived(
+                                String(roundCurrency(editRecord.amountDue * 0.5))
+                              )
+                            }
+                            className="rounded border border-[#DCD6CC] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#0D203B] hover:border-[#B89256] cursor-pointer"
+                          >
+                            50% ({formatGbp(roundCurrency(editRecord.amountDue * 0.5))})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditAmountReceived(String(editRecord.amountDue))
+                            }
+                            className="rounded border border-[#DCD6CC] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#16A34A] hover:border-[#16A34A] cursor-pointer"
+                          >
+                            Full ({formatGbp(editRecord.amountDue)})
+                          </button>
+                        </div>
+                      </div>
+                      <Input
+                        id="edit-amount-received"
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        max={editRecord.amountDue}
+                        placeholder="e.g. 600"
+                        value={editAmountReceived}
+                        onChange={(e) => {
+                          setEditAmountReceived(e.target.value);
+                          if (editError) setEditError(null);
+                        }}
+                        autoFocus
+                      />
+                      <div className="flex items-center justify-between text-xs text-[#666666]">
+                        <span>
+                          Previously recorded: {formatGbp(editRecord.amountPaid, true)}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>Status:</span>
+                          <FinanceStatusBadge status={liveStatus} />
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-pay-date" className="text-xs font-semibold">
+                          Payment Date *
+                        </Label>
+                        <Input
+                          id="edit-pay-date"
+                          type="date"
+                          value={editPayDate}
+                          onChange={(e) => setEditPayDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-pay-method" className="text-xs font-semibold">
+                          Payment Method
+                        </Label>
+                        <select
+                          id="edit-pay-method"
+                          value={editPayMethod}
+                          onChange={(e) => setEditPayMethod(e.target.value as PaymentMethod)}
+                          className={selectClass}
+                        >
+                          {PAYMENT_METHODS.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-pay-ref" className="text-xs font-semibold">
+                          Payment Reference (Optional)
+                        </Label>
+                        <Input
+                          id="edit-pay-ref"
+                          placeholder="Auto-generated if left blank"
+                          value={editPayRef}
+                          onChange={(e) => setEditPayRef(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="edit-pay-notes" className="text-xs font-semibold">
+                          Notes (Optional)
+                        </Label>
+                        <Input
+                          id="edit-pay-notes"
+                          placeholder="e.g. 50% council instalment"
+                          value={editPayNotes}
+                          onChange={(e) => setEditPayNotes(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <DialogFooter>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setEditRecordId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        className="bg-[#0D203B] text-white hover:bg-[#17335C]"
+                      >
+                        Save Payment
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </>
+              );
+            })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Income Record Dialog */}
+      <Dialog
+        open={addIncomeOpen}
+        onOpenChange={(open) => {
+          setAddIncomeOpen(open);
+          if (!open) setAddIncomeError(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-[#0D203B]">Add Rent Income Record</DialogTitle>
+            <DialogDescription>
+              Manually create a rent income record for a council placement or private tenancy.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleAddIncomeSubmit} className="space-y-4">
+            {addIncomeError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+              >
+                {addIncomeError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="add-payer-type" className="text-xs font-semibold">
+                  Payer Type *
+                </Label>
+                <select
+                  id="add-payer-type"
+                  value={addPayerType}
+                  onChange={(e) => setAddPayerType(e.target.value as "Council" | "Tenant")}
+                  className={selectClass}
+                >
+                  <option value="Council">Council</option>
+                  <option value="Tenant">Tenant</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="add-payer-name" className="text-xs font-semibold">
+                  {addPayerType === "Council" ? "Council Name *" : "Tenant Name *"}
+                </Label>
+                <Input
+                  id="add-payer-name"
+                  placeholder={
+                    addPayerType === "Council"
+                      ? "e.g. London Borough Council"
+                      : "e.g. John Smith"
+                  }
+                  value={addPayerName}
+                  onChange={(e) => setAddPayerName(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="add-property" className="text-xs font-semibold">
+                  Property *
+                </Label>
+                <select
+                  id="add-property"
+                  value={addPropertyId}
+                  onChange={(e) => setAddPropertyId(e.target.value)}
+                  className={selectClass}
+                >
+                  {FINANCE_PROPERTIES.map((p) => (
+                    <option key={p.propertyId} value={p.propertyId}>
+                      {p.propertyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="add-unit" className="text-xs font-semibold">
+                  Unit / Room
+                </Label>
+                <Input
+                  id="add-unit"
+                  placeholder="e.g. Unit 1, Room 2"
+                  value={addUnitName}
+                  onChange={(e) => setAddUnitName(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="add-period" className="text-xs font-semibold">
+                  Rent Period *
+                </Label>
+                <Input
+                  id="add-period"
+                  placeholder="e.g. December 2026"
+                  value={addRentPeriod}
+                  onChange={(e) => setAddRentPeriod(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="add-due-date" className="text-xs font-semibold">
+                  Due Date *
+                </Label>
+                <Input
+                  id="add-due-date"
+                  type="date"
+                  value={addDueDate}
+                  onChange={(e) => setAddDueDate(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="add-amount-due" className="text-xs font-semibold">
+                  Amount Due (£) *
+                </Label>
+                <Input
+                  id="add-amount-due"
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  placeholder="e.g. 1200"
+                  value={addAmountDue}
+                  onChange={(e) => setAddAmountDue(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="add-amount-paid" className="text-xs font-semibold">
+                  Initial Amount Received (£)
+                </Label>
+                <Input
+                  id="add-amount-paid"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  placeholder="0"
+                  value={addAmountPaid}
+                  onChange={(e) => setAddAmountPaid(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAddIncomeOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="bg-[#0D203B] text-white hover:bg-[#17335C]"
+              >
+                Save Income Record
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

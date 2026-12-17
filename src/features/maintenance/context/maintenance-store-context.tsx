@@ -8,6 +8,7 @@ import {
   formatCurrencyGbp,
   formatShortUkDate,
   getAssigneeDisplayName,
+  getMaintenanceSourceLabel,
   type MaintenanceAssignee,
   type MaintenanceJobRecord,
   type MaintenanceJobStatus,
@@ -119,7 +120,7 @@ export function MaintenanceStoreProvider({
         {
           id: `${id}-act-1`,
           title: "Job Created",
-          description: `Maintenance job ${ticketId} created via ${payload.source}.`,
+          description: `Maintenance job ${ticketId} created via ${getMaintenanceSourceLabel(payload.source)}.`,
           timestamp,
           actor: "Sarah Jenkins",
         },

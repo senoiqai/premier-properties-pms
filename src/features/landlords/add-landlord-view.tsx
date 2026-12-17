@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
   ChevronLeft,
+  ClipboardList,
   Eye,
   EyeOff,
   Landmark,
@@ -18,6 +19,12 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useLandlordsStore } from "@/features/landlords/context/landlords-store-context";
+import {
+  EMPTY_TENANCY_ASSIGNMENT_DRAFT,
+  TenancyAssignmentFields,
+  validateTenancyAssignmentDraft,
+  type TenancyAssignmentDraft,
+} from "@/features/landlords/components/tenancy-assignment-fields";
 import {
   VerificationDocumentsSection,
   type VerificationDocumentsDraftMap,
@@ -89,6 +96,10 @@ export function AddLandlordView() {
   const [showAccountNumber, setShowAccountNumber] = useState(false);
   const [verificationDrafts, setVerificationDrafts] =
     useState<VerificationDocumentsDraftMap>({});
+  const [tenancyDraft, setTenancyDraft] = useState<TenancyAssignmentDraft>(
+    EMPTY_TENANCY_ASSIGNMENT_DRAFT
+  );
+  const [tenancyError, setTenancyError] = useState<string | null>(null);
 
   const {
     register,
@@ -118,6 +129,13 @@ export function AddLandlordView() {
   const landlordType = useWatch({ control, name: "landlordType" }) ?? "Individual";
 
   const onSubmit = (values: AddLandlordFormValues) => {
+    const tenancyCheck = validateTenancyAssignmentDraft(tenancyDraft);
+    if (tenancyCheck.error) {
+      setTenancyError(tenancyCheck.error);
+      return;
+    }
+    setTenancyError(null);
+
     const verificationDocuments = LANDLORD_VERIFICATION_SLOTS.flatMap((slot) => {
       const staged = verificationDrafts[slot];
       if (!staged) return [];
@@ -151,6 +169,7 @@ export function AddLandlordView() {
       bankName: values.bankName,
       sortCode: values.sortCode,
       accountNumber: values.accountNumber,
+      tenancyAssignment: tenancyCheck.assignment,
       verificationDocuments,
     });
 
@@ -438,7 +457,30 @@ export function AddLandlordView() {
           </section>
         </div>
 
-        {/* Card 3: Bank Details */}
+        {/* Card 3: Tenancy & Assignment */}
+        <section className="rounded-xl border border-[#E5E0D8] bg-white p-6 shadow-xs">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-[#111827]">
+              <ClipboardList className="h-5 w-5 text-[#1E242E]" aria-hidden="true" />
+              <h2 className="text-base font-bold">Tenancy &amp; Assignment</h2>
+            </div>
+            <span className="text-xs text-[#6B7280]">
+              Link an existing property, unit/room, and tenancy dates
+            </span>
+          </div>
+
+          <TenancyAssignmentFields
+            value={tenancyDraft}
+            onChange={(next) => {
+              setTenancyDraft(next);
+              if (tenancyError) setTenancyError(null);
+            }}
+            error={tenancyError}
+            idPrefix="ll-add-ta"
+          />
+        </section>
+
+        {/* Card 4: Bank Details */}
         <section className="rounded-xl border border-[#E5E0D8] bg-white p-6 shadow-xs">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 text-[#111827]">

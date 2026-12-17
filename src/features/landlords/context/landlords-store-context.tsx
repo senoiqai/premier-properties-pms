@@ -14,6 +14,7 @@ import {
   type LandlordEntityType,
   type LandlordRecord,
   type LandlordRecordStatus,
+  type LandlordTenancyAssignment,
   type LandlordVerificationDocSlot,
 } from "@/features/landlords/data/landlords-module-data";
 
@@ -82,6 +83,7 @@ export interface CreateLandlordPayload {
   bankName: string;
   sortCode: string;
   accountNumber: string;
+  tenancyAssignment?: LandlordTenancyAssignment | null;
   verificationDocuments?: VerificationDocInput[];
 }
 
@@ -100,6 +102,7 @@ export interface UpdateLandlordPayload {
   status: LandlordRecordStatus;
   bankName: string;
   accountHolder: string;
+  tenancyAssignment?: LandlordTenancyAssignment | null;
 }
 
 export interface UploadLandlordDocumentPayload {
@@ -229,7 +232,20 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
           maskedSortCode: maskSortCode(payload.sortCode),
           confidential: true,
         },
-        linkedProperties: [],
+        linkedProperties: payload.tenancyAssignment
+          ? [
+              {
+                propertyId: payload.tenancyAssignment.unitId || payload.tenancyAssignment.propertyId,
+                propertyAddress: payload.tenancyAssignment.unitLabel
+                  ? `${payload.tenancyAssignment.unitLabel} — ${payload.tenancyAssignment.propertyAddress}`
+                  : payload.tenancyAssignment.propertyAddress,
+                propertyType: "Flat",
+                branch,
+                guaranteedRentStatus: "None",
+              },
+            ]
+          : [],
+        tenancyAssignment: payload.tenancyAssignment ?? null,
         guaranteedRentAgreement: null,
         documents: initialVerificationDocs,
       };
@@ -269,6 +285,10 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
               bankName: payload.bankName.trim(),
               accountHolder: payload.accountHolder.trim(),
             },
+            tenancyAssignment:
+              payload.tenancyAssignment !== undefined
+                ? payload.tenancyAssignment
+                : item.tenancyAssignment,
           };
         })
       );

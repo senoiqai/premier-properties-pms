@@ -30,6 +30,8 @@ import { IS_MOCK_MODE } from "@/lib/api-client";
 import { canonicalPropertiesService } from "@/services/api/canonical-properties-service";
 import type { RentableProperty } from "@/types/property-architecture";
 import { useFinanceStore } from "@/features/finance/context/finance-store-context";
+import { useLandlordsStore } from "@/features/landlords/context/landlords-store-context";
+import { findLandlordForProperty } from "@/features/landlords/data/landlords-module-data";
 import { roundCurrency } from "@/features/finance/data/finance-module-data";
 import {
   formatInvoiceGbp,
@@ -60,10 +62,13 @@ interface LineItemError {
   unitPrice?: string;
 }
 
+const CUSTOM_PROPERTY_OPTION = "__custom__";
+
 type FieldErrors = Partial<
   Record<
     | "invoiceDate"
     | "propertyId"
+    | "customPropertyName"
     | "reference"
     | "recipientName"
     | "recipientAddress"
@@ -115,6 +120,7 @@ export function CreateInvoiceDialog({
     isDuplicateInvoiceReference,
     createInvoice,
   } = useFinanceStore();
+  const { landlords } = useLandlordsStore();
 
   // Existing canonical rentable properties loaded via canonicalPropertiesService (no duplicates)
   const [allProperties, setAllProperties] = useState<RentableProperty[]>([]);
@@ -164,6 +170,8 @@ export function CreateInvoiceDialog({
   const [invoiceDate, setInvoiceDate] = useState(initialDate);
   const [dueDate, setDueDate] = useState(addDaysIso(initialDate, 14));
   const [propertyId, setPropertyId] = useState("");
+  const [customPropertyName, setCustomPropertyName] = useState("");
+  const [selectedLandlordId, setSelectedLandlordId] = useState("");
   const [reference, setReference] = useState(() =>
     generateSuggestedReference(createdInvoices.length)
   );
@@ -190,9 +198,14 @@ export function CreateInvoiceDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const isCustomProperty = propertyId === CUSTOM_PROPERTY_OPTION;
+
   const selectedProperty = useMemo(
-    () => availableProperties.find((p) => p.id === propertyId) ?? null,
-    [availableProperties, propertyId]
+    () =>
+      isCustomProperty
+        ? null
+        : (availableProperties.find((p) => p.id === propertyId) ?? null),
+    [availableProperties, propertyId, isCustomProperty]
   );
 
   const resolvedBrand = useMemo(() => {
@@ -227,6 +240,8 @@ export function CreateInvoiceDialog({
     setInvoiceDate(today);
     setDueDate(addDaysIso(today, 14));
     setPropertyId("");
+    setCustomPropertyName("");
+    setSelectedLandlordId("");
     setReference(generateSuggestedReference(nextCount));
     setRecipientName("");
     setRecipientAddress("");
@@ -246,14 +261,28 @@ export function CreateInvoiceDialog({
 
   const handlePropertyChange = (nextPropertyId: string) => {
     setPropertyId(nextPropertyId);
-    setErrors((prev) => ({ ...prev, propertyId: undefined }));
+    setErrors((prev) => ({
+      ...prev,
+      propertyId: undefined,
+      customPropertyName: undefined,
+    }));
+
+    if (nextPropertyId === CUSTOM_PROPERTY_OPTION) {
+      return;
+    }
 
     const prop = availableProperties.find((p) => p.id === nextPropertyId);
-    if (prop && bankMode === "saved") {
-      const branchId = resolveInvoiceBranchId(prop.branchId, prop.branchName);
-      const matchingBank = savedBankAccounts.find((b) => b.branchId === branchId);
-      if (matchingBank) {
-        setSavedBankAccountId(matchingBank.id);
+    if (prop) {
+      const matchedLandlord = findLandlordForProperty(landlords, prop.id, prop.title);
+      if (matchedLandlord) {
+        setSelectedLandlordId(matchedLandlord.id);
+      }
+      if (bankMode === "saved") {
+        const branchId = resolveInvoiceBranchId(prop.branchId, prop.branchName);
+        const matchingBank = savedBankAccounts.find((b) => b.branchId === branchId);
+        if (matchingBank) {
+          setSavedBankAccountId(matchingBank.id);
+        }
       }
     }
   };
@@ -297,7 +326,13 @@ export function CreateInvoiceDialog({
     if (!invoiceDate.trim()) {
       next.invoiceDate = "Invoice date is required.";
     }
-    if (!propertyId || !selectedProperty) {
+    if (!propertyId) {
+      next.propertyId = "Please select a property address or choose + Add Custom Name.";
+    } else if (isCustomProperty) {
+      if (!customPropertyName.trim()) {
+        next.customPropertyName = "Custom property name / address is required.";
+      }
+    } else if (!selectedProperty) {
       next.propertyId = "Please select a property address.";
     }
     if (!reference.trim()) {
@@ -371,7 +406,7 @@ export function CreateInvoiceDialog({
     if (
       Object.keys(fieldErrors).length > 0 ||
       Object.keys(lineItemErrors).length > 0 ||
-      !selectedProperty
+      (!isCustomProperty && !selectedProperty)
     ) {
       setFormError("Please review and complete all required fields highlighted below.");
       return;
@@ -404,14 +439,21 @@ export function CreateInvoiceDialog({
 
     setIsSaving(true);
     try {
+      const customAddr = customPropertyName.trim();
+      const linkedLandlord =
+        landlords.find((l) => l.id === selectedLandlordId) ?? null;
       const result = await createInvoice({
         invoiceDate,
         dueDate,
-        propertyId: selectedProperty.id,
-        propertyCode: selectedProperty.code,
-        propertyAddress: selectedProperty.title,
-        branchId: selectedProperty.branchId,
-        branchName: selectedProperty.branchName,
+        propertySource: isCustomProperty ? "custom" : "registered",
+        propertyId: isCustomProperty ? null : selectedProperty!.id,
+        propertyCode: isCustomProperty ? "" : selectedProperty!.code,
+        propertyAddress: isCustomProperty ? customAddr : selectedProperty!.title,
+        customPropertyName: isCustomProperty ? customAddr : null,
+        landlordId: linkedLandlord?.id ?? null,
+        landlordName: linkedLandlord?.profile.fullName ?? null,
+        branchId: isCustomProperty ? resolvedBrand.branchId : selectedProperty!.branchId,
+        branchName: isCustomProperty ? resolvedBrand.displayName : selectedProperty!.branchName,
         reference: reference.trim(),
         recipientName: recipientName.trim(),
         recipientAddress: recipientAddress.trim(),
@@ -516,7 +558,11 @@ export function CreateInvoiceDialog({
               style={{ backgroundColor: resolvedBrand.primaryHex }}
             >
               <Building2 className="h-3 w-3" aria-hidden="true" />
-              {selectedProperty ? "Auto-matched from property" : "Select property to confirm branch"}
+              {selectedProperty
+                ? "Auto-matched from property"
+                : isCustomProperty
+                  ? "Custom property · Active branch branding"
+                  : "Select property to confirm branch"}
             </span>
           </div>
 
@@ -606,6 +652,7 @@ export function CreateInvoiceDialog({
               aria-invalid={Boolean(errors.propertyId)}
             >
               <option value="">Select an existing property…</option>
+              <option value={CUSTOM_PROPERTY_OPTION}>+ Add Custom Name</option>
               {availableProperties.map((prop) => (
                 <option key={prop.id} value={prop.id}>
                   {prop.code} — {prop.title} (
@@ -616,6 +663,59 @@ export function CreateInvoiceDialog({
             {errors.propertyId && (
               <p className="text-xs text-red-600">{errors.propertyId}</p>
             )}
+
+            {isCustomProperty && (
+              <div className="mt-2.5 space-y-1.5 rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] p-3.5">
+                <Label
+                  htmlFor="inv-custom-property"
+                  className="text-xs font-semibold text-[#102541]"
+                >
+                  Custom Property Name / Address <span className="text-red-600">*</span>
+                </Label>
+                <Input
+                  id="inv-custom-property"
+                  value={customPropertyName}
+                  onChange={(e) => {
+                    setCustomPropertyName(e.target.value);
+                    setErrors((prev) => ({ ...prev, customPropertyName: undefined }));
+                  }}
+                  placeholder="e.g. 24 High Street, London or Flat 3, 15 Park Road"
+                  aria-invalid={Boolean(errors.customPropertyName)}
+                  className={cn(
+                    "bg-white",
+                    errors.customPropertyName && "border-red-400 focus-visible:ring-red-400"
+                  )}
+                  autoFocus
+                />
+                <p className="text-[11px] text-[#6B7280]">
+                  Used on this invoice and PDF only — does not create a new property record in
+                  Properties.
+                </p>
+                {errors.customPropertyName && (
+                  <p className="text-xs text-red-600">{errors.customPropertyName}</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Optional Landlord Association (links invoice to Landlord Details → Invoices) */}
+          <div className="space-y-1.5">
+            <Label htmlFor="inv-landlord" className="text-xs font-semibold text-[#1E242E]">
+              Associated Landlord (Optional)
+            </Label>
+            <select
+              id="inv-landlord"
+              value={selectedLandlordId}
+              onChange={(e) => setSelectedLandlordId(e.target.value)}
+              className={selectClass}
+            >
+              <option value="">None / Not linked to a landlord</option>
+              {landlords.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.profile.fullName} ({l.landlordCode})
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Row 3: Invoice To – Name & Address */}

@@ -6,6 +6,10 @@ export type MaintenanceJobStatus =
   | "Awaiting Invoice"
   | "Completed";
 export type MaintenanceSource = "Tenant Portal" | "Inspection" | "Staff";
+
+export function getMaintenanceSourceLabel(source: MaintenanceSource): string {
+  return source === "Tenant Portal" ? "Tenant" : source;
+}
 export type MaintenanceAssigneeType = "Contractor" | "Internal Staff";
 export type PaymentResponsibility = "Agency" | "Landlord Deduction" | "Tenant";
 export type MaintenanceBranch = "London" | "Essex" | "Kent";
@@ -387,7 +391,7 @@ function buildJobSeed(seed: {
     {
       id: `${id}-act-1`,
       title: "Job Created",
-      description: `Maintenance job ${ticketId} was logged via ${seed.source}.`,
+      description: `Maintenance job ${ticketId} was logged via ${getMaintenanceSourceLabel(seed.source)}.`,
       timestamp: reportedAt,
       actor: "Sarah Jenkins",
     },

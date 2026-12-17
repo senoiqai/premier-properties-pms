@@ -42,6 +42,7 @@ import {
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useTenantsStore } from "@/features/tenants/context/tenants-store-context";
+import { TenantInspectionsPanel } from "@/features/tenants/components/tenant-inspections-panel";
 import {
   TENANT_BRANCHES,
   formatGbpAmount,
@@ -51,7 +52,7 @@ import {
 } from "@/features/tenants/data/tenants-module-data";
 import { cn } from "@/lib/utils";
 
-type ListingTab = "active" | "private" | "council" | "archived" | "leases";
+type ListingTab = "active" | "private" | "council" | "archived" | "leases" | "inspections";
 
 const LISTING_TABS: { id: ListingTab; label: string }[] = [
   { id: "active", label: "Active Tenants" },
@@ -59,6 +60,7 @@ const LISTING_TABS: { id: ListingTab; label: string }[] = [
   { id: "council", label: "Council Placements" },
   { id: "archived", label: "Past / Archived Tenants" },
   { id: "leases", label: "Leases & Agreements" },
+  { id: "inspections", label: "Inspections" },
 ];
 
 const PAGE_SIZE = 5;
@@ -66,7 +68,7 @@ const PAGE_SIZE = 5;
 export function TenantsView() {
   const router = useRouter();
   const { can } = usePermissions();
-  const { tenants, archiveTenant } = useTenantsStore();
+  const { tenants, tenantInspections, archiveTenant } = useTenantsStore();
 
   const canWriteTenants = can("tenants:write");
 
@@ -100,8 +102,9 @@ export function TenantsView() {
       ).length,
       archived: tenants.filter((t) => t.status === "Archived").length,
       leases: tenants.length,
+      inspections: tenantInspections.length,
     }),
-    [tenants]
+    [tenants, tenantInspections.length]
   );
 
   const handleTabChange = (tab: ListingTab) => {
@@ -334,8 +337,13 @@ export function TenantsView() {
         })}
       </div>
 
-      {/* Horizontal Filter Card */}
-      <Card className="border-[#E5E7EB] bg-white p-5 shadow-xs">
+      {/* Inspections Tab Panel vs Existing Tenant Directory */}
+      {activeTab === "inspections" ? (
+        <TenantInspectionsPanel />
+      ) : (
+        <>
+          {/* Horizontal Filter Card */}
+          <Card className="border-[#E5E7EB] bg-white p-5 shadow-xs">
         <form onSubmit={handleApplySearch}>
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
             <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
@@ -805,6 +813,8 @@ export function TenantsView() {
             </button>
           </nav>
         </div>
+      )}
+        </>
       )}
 
       {/* Reusable Lease Document Preview Dialog */}

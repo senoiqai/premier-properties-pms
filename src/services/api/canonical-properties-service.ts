@@ -33,6 +33,9 @@ import type {
   CanonicalPortfolioStore,
   CanonicalTenancyTimelineEvent,
   CanonicalTenantRecord,
+  CustomPropertyDocumentSection,
+  PropertyLettingCategory,
+  PropertyRentRateUnit,
   DerivedBuildingMetrics,
   DerivedPropertyMetrics,
   DocumentFile,
@@ -191,6 +194,8 @@ export interface InitialDocumentAttachmentInput {
   name: string;
   category: DocumentFile["category"];
   documentSlot?: PropertyDocumentSlot | null;
+  customSectionId?: string | null;
+  customSectionName?: string | null;
   fileSize: string;
   fileType: DocumentFile["fileType"];
   previewUrl?: string | null;
@@ -204,6 +209,7 @@ export interface CreateCanonicalPropertyInput {
   postcode: string;
   uprn?: string | null;
   propertyCategory: PropertyCategory;
+  lettingCategory: PropertyLettingCategory;
   branchId: string;
   branchName: string;
   buildingGroupId?: string | null;
@@ -213,11 +219,14 @@ export interface CreateCanonicalPropertyInput {
   bathrooms?: number | null;
   area?: string | null;
   targetRent?: number | null;
+  rentRateUnit?: PropertyRentRateUnit;
+  rentStartDate?: string | null;
   landlordId?: string | null;
   landlordName?: string | null;
   note?: string | null;
   portfolioStatus?: PropertyPortfolioTabStatus;
   occupancyStatus?: RentableOccupancyStatus;
+  customDocumentSections?: CustomPropertyDocumentSection[];
   initialDocuments?: InitialDocumentAttachmentInput[];
 }
 
@@ -233,16 +242,22 @@ export interface UpdateCanonicalPropertyPatch {
   bathrooms?: number | null;
   area?: string | null;
   targetRent?: number | null;
+  rentRateUnit?: PropertyRentRateUnit;
+  rentStartDate?: string | null;
   note?: string | null;
+  lettingCategory?: PropertyLettingCategory | null;
   portfolioStatus?: PropertyPortfolioTabStatus;
   occupancyStatus?: RentableOccupancyStatus;
   images?: PropertyImage[];
+  customDocumentSections?: CustomPropertyDocumentSection[];
 }
 
 export interface AddCanonicalDocumentInput {
   name: string;
   category: DocumentFile["category"];
   documentSlot?: PropertyDocumentSlot | null;
+  customSectionId?: string | null;
+  customSectionName?: string | null;
   fileSize: string;
   fileType: DocumentFile["fileType"];
   uploadedBy?: string;
@@ -519,6 +534,7 @@ export const canonicalPropertiesService = {
         uprn: input.uprn?.trim() || null,
       },
       propertyCategory: input.propertyCategory,
+      lettingCategory: input.lettingCategory,
       branchId: input.branchId,
       branchName: input.branchName,
       portfolioStatus: input.portfolioStatus ?? "Active",
@@ -539,12 +555,17 @@ export const canonicalPropertiesService = {
       area: input.area?.trim() || null,
       note: input.note?.trim() || null,
       targetRent: input.targetRent ?? null,
+      rentRateUnit: input.rentRateUnit ?? "day",
+      rentStartDate: input.rentStartDate?.trim() || null,
       depositAmount: null,
       vacantSinceDate: today,
       landlordId: input.landlordId || null,
       landlordName: input.landlordName || null,
       heroImage: null,
       images: [],
+      customDocumentSections: input.customDocumentSections
+        ? input.customDocumentSections.map((s) => ({ id: s.id, name: s.name.trim() }))
+        : [],
       provenance: "session_preview",
       reviewStatus: "verified",
       unresolvedIssues: [],
@@ -609,6 +630,8 @@ export const canonicalPropertiesService = {
         name: doc.name,
         category: doc.category,
         documentSlot: doc.documentSlot ?? null,
+        customSectionId: doc.customSectionId ?? null,
+        customSectionName: doc.customSectionName ?? null,
         entityType: "Property",
         entityReference: `${code} — ${title}`,
         branchId: createdProperty.branchId,
@@ -685,10 +708,19 @@ export const canonicalPropertiesService = {
         bathrooms: patch.bathrooms !== undefined ? patch.bathrooms : p.bathrooms,
         area: patch.area !== undefined ? patch.area : p.area,
         targetRent: patch.targetRent !== undefined ? patch.targetRent : p.targetRent,
+        rentRateUnit: patch.rentRateUnit !== undefined ? patch.rentRateUnit : p.rentRateUnit,
+        rentStartDate:
+          patch.rentStartDate !== undefined ? patch.rentStartDate : p.rentStartDate,
         note: patch.note !== undefined ? patch.note : p.note,
+        lettingCategory:
+          patch.lettingCategory !== undefined ? patch.lettingCategory : p.lettingCategory,
         portfolioStatus: patch.portfolioStatus ?? p.portfolioStatus,
         occupancyStatus: patch.occupancyStatus ?? p.occupancyStatus,
         images: patch.images ?? p.images,
+        customDocumentSections:
+          patch.customDocumentSections !== undefined
+            ? patch.customDocumentSections.map((s) => ({ id: s.id, name: s.name.trim() }))
+            : p.customDocumentSections,
         updatedAt: today,
       };
       return updated;
@@ -698,7 +730,25 @@ export const canonicalPropertiesService = {
       throw new Error("Property not found");
     }
 
-    sessionStore = { ...sessionStore, properties: nextProperties };
+    // Keep customSectionName synced on any existing documents belonging to renamed custom sections
+    let nextDocuments = sessionStore.documents;
+    if (patch.customDocumentSections !== undefined) {
+      const sectionNameById = new Map(
+        patch.customDocumentSections.map((s) => [s.id, s.name.trim()])
+      );
+      nextDocuments = sessionStore.documents.map((doc) => {
+        if (doc.propertyId !== propertyId || !doc.customSectionId) return doc;
+        const renamed = sectionNameById.get(doc.customSectionId);
+        if (!renamed || renamed === doc.customSectionName) return doc;
+        return { ...doc, customSectionName: renamed };
+      });
+    }
+
+    sessionStore = {
+      ...sessionStore,
+      properties: nextProperties,
+      documents: nextDocuments,
+    };
     notifySubscribers();
     return updated;
   },
@@ -731,6 +781,8 @@ export const canonicalPropertiesService = {
       name: input.name,
       category: input.category,
       documentSlot: input.documentSlot ?? null,
+      customSectionId: input.customSectionId ?? null,
+      customSectionName: input.customSectionName ?? null,
       entityType: "Property",
       entityReference: `${prop.code} — ${prop.title}`,
       branchId: prop.branchId,
@@ -786,6 +838,43 @@ export const canonicalPropertiesService = {
       const existingIds = new Set(existingForSlot.map((d) => d.id));
       if (!IS_MOCK_MODE) {
         for (const oldDoc of existingForSlot) {
+          await deleteFromBackendFilesApi(oldDoc.id).catch(() => {});
+        }
+      }
+      sessionStore = {
+        ...sessionStore,
+        documents: sessionStore.documents.filter((d) => !existingIds.has(d.id)),
+      };
+      notifySubscribers();
+    }
+
+    return created;
+  },
+
+  async upsertPropertyCustomSectionDocument(
+    propertyId: string,
+    sectionId: string,
+    sectionName: string,
+    input: AddCanonicalDocumentInput
+  ): Promise<CanonicalDocumentRecord> {
+    const existingForSection = sessionStore.documents.filter(
+      (d) =>
+        d.propertyId === propertyId &&
+        d.scope === "property" &&
+        d.provenance !== "helper_generated_demo" &&
+        d.customSectionId === sectionId
+    );
+
+    const created = await this.addPropertyDocument(propertyId, {
+      ...input,
+      customSectionId: sectionId,
+      customSectionName: sectionName.trim(),
+    });
+
+    if (existingForSection.length > 0) {
+      const existingIds = new Set(existingForSection.map((d) => d.id));
+      if (!IS_MOCK_MODE) {
+        for (const oldDoc of existingForSection) {
           await deleteFromBackendFilesApi(oldDoc.id).catch(() => {});
         }
       }

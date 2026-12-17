@@ -61,14 +61,21 @@ export interface InvoiceLineItem {
   amount: number;
 }
 
+export type InvoicePaymentStatus = "Pending" | "Paid" | "Overdue";
+
 export interface CreatedInvoiceRecord {
   id: string;
   reference: string;
   invoiceDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
-  propertyId: string;
+  propertySource: "registered" | "custom";
+  propertyId: string | null;
   propertyCode: string;
   propertyAddress: string;
+  customPropertyName?: string | null;
+  landlordId?: string | null;
+  landlordName?: string | null;
+  paymentStatus: InvoicePaymentStatus;
   branchId: InvoiceBranchId;
   branchDisplayName: string;
   recipientName: string;

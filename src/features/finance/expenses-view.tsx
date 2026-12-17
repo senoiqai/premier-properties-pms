@@ -31,6 +31,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/state-views";
+import { PermissionGate } from "@/components/shared/permission-gate";
 import {
   DocumentPreviewDialog,
   type PreviewDocumentData,
@@ -701,15 +702,28 @@ export function ExpensesView() {
                         <span className="text-xs text-[#9CA3AF]">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-3.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setViewingExpenseId(exp.id)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#0D203B] cursor-pointer"
-                      >
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                        View
-                      </button>
+                    <td className="px-3 py-3.5 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setViewingExpenseId(exp.id)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#0D203B] cursor-pointer"
+                        >
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                          View
+                        </button>
+                        <PermissionGate permission="finance:write">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(exp)}
+                            aria-label={`Edit expense ${exp.description}`}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#0D203B] hover:text-[#B89256] cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Edit
+                          </button>
+                        </PermissionGate>
+                      </div>
                     </td>
                   </tr>
                 ))}

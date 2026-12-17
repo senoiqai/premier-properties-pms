@@ -29,6 +29,7 @@ import {
   CONTRACTORS_DIRECTORY,
   INTERNAL_STAFF_DIRECTORY,
   MAINTENANCE_PROPERTIES,
+  getMaintenanceSourceLabel,
   type MaintenanceAssignee,
   type MaintenanceAssigneeType,
   type MaintenancePriority,
@@ -402,7 +403,7 @@ export function CreateJobView() {
                             )}
                             aria-hidden="true"
                           />
-                          {src}
+                          {getMaintenanceSourceLabel(src)}
                         </button>
                       );
                     })}

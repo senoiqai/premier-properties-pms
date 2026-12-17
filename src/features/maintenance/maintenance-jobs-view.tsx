@@ -9,6 +9,7 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Eye,
   MoreVertical,
   Plus,
@@ -39,6 +40,7 @@ import {
   MAINTENANCE_PROPERTIES,
   formatCurrencyGbp,
   getAssigneeDisplayName,
+  getMaintenanceSourceLabel,
   type MaintenanceJobRecord,
   type MaintenanceJobStatus,
   type MaintenancePriority,
@@ -67,8 +69,8 @@ const STATUS_TABS: { value: StatusTabValue; label: string }[] = [
 ];
 
 const MAINTENANCE_SOURCES: readonly MaintenanceSource[] = [
-  "Inspection",
   "Tenant Portal",
+  "Inspection",
   "Staff",
 ] as const;
 
@@ -243,6 +245,7 @@ export function MaintenanceJobsView() {
           job.issueTitle,
           job.issueDescription,
           job.source,
+          getMaintenanceSourceLabel(job.source),
           job.propertyName,
           job.unitName,
           job.postcode,
@@ -334,6 +337,20 @@ export function MaintenanceJobsView() {
   const selectClass =
     "h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm text-[#4B5563] focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#102541]/15";
 
+  const selectedPropertyForInspections = useMemo(() => {
+    if (propertyFilter === "All") return null;
+    return MAINTENANCE_PROPERTIES.find((p) => p.propertyId === propertyFilter) ?? null;
+  }, [propertyFilter]);
+
+  const inspectionsTabHref = useMemo(() => {
+    if (!selectedPropertyForInspections) return "/maintenance/inspections";
+    const params = new URLSearchParams({
+      property: selectedPropertyForInspections.propertyName,
+      postcode: selectedPropertyForInspections.postcode,
+    });
+    return `/maintenance/inspections?${params.toString()}`;
+  }, [selectedPropertyForInspections]);
+
   const ariaSortFor = (field: SortField): "ascending" | "descending" | "none" => {
     if (sortField !== field) return "none";
     return sortDirection === "asc" ? "ascending" : "descending";
@@ -407,6 +424,18 @@ export function MaintenanceJobsView() {
               </button>
             );
           })}
+
+          <PermissionGate permission="inspections:view">
+            <Link
+              href={inspectionsTabHref}
+              role="tab"
+              aria-selected={false}
+              className="inline-flex items-center gap-2 rounded-md border border-[#94A3B8]/60 bg-white px-3.5 py-2 text-sm font-medium text-[#1E242E] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4] hover:text-[#102541]"
+            >
+              <ClipboardCheck className="h-4 w-4 text-[#B8955C]" aria-hidden="true" />
+              <span>Inspections</span>
+            </Link>
+          </PermissionGate>
         </div>
 
         {/* Quick Search + Multi-Filter Card */}
@@ -526,7 +555,7 @@ export function MaintenanceJobsView() {
                 <option value="All">All Sources</option>
                 {MAINTENANCE_SOURCES.map((source) => (
                   <option key={source} value={source}>
-                    {source}
+                    {getMaintenanceSourceLabel(source)}
                   </option>
                 ))}
               </select>
@@ -799,7 +828,7 @@ export function MaintenanceJobsView() {
                               SOURCE_BADGE_STYLES[job.source]
                             )}
                           >
-                            {job.source}
+                            {getMaintenanceSourceLabel(job.source)}
                           </span>
                         </td>
 

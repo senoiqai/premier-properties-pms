@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
 import {
   SAVED_INVOICE_BANK_ACCOUNTS,
@@ -10,6 +18,7 @@ import {
   type InvoiceBankDetails,
   type InvoiceBranchId,
   type InvoiceLineItem,
+  type InvoicePaymentStatus,
   type SavedBankAccountOption,
 } from "@/features/finance/lib/invoice-branding";
 import {
@@ -25,6 +34,7 @@ import {
   roundCurrency,
   type ExpenseCategory,
   type ExpenseRecord,
+  type FinanceBranch,
   type LandlordPayoutRecord,
   type PaymentMethod,
   type RentIncomeRecord,
@@ -72,9 +82,14 @@ export interface CreateInvoiceLineItemInput {
 export interface CreateInvoicePayload {
   invoiceDate: string;
   dueDate: string;
-  propertyId: string;
+  propertySource: "registered" | "custom";
+  propertyId: string | null;
   propertyCode: string;
   propertyAddress: string;
+  customPropertyName?: string | null;
+  landlordId?: string | null;
+  landlordName?: string | null;
+  paymentStatus?: InvoicePaymentStatus;
   branchId: string;
   branchName?: string | null;
   reference: string;
@@ -83,6 +98,204 @@ export interface CreateInvoicePayload {
   items: CreateInvoiceLineItemInput[];
   bankDetails: InvoiceBankDetails;
   saveCustomBankForSession?: boolean;
+}
+
+const INITIAL_CREATED_INVOICES: CreatedInvoiceRecord[] = [
+  {
+    id: "inv-seed-1401",
+    reference: "INV-2026-1401",
+    invoiceDate: "2026-12-10",
+    dueDate: "2026-12-24",
+    propertySource: "registered",
+    propertyId: "prop-002",
+    propertyCode: "P002",
+    propertyAddress: "18 Oak Street, London E7 8JD",
+    customPropertyName: null,
+    landlordId: "l-000124",
+    landlordName: "James Carter",
+    paymentStatus: "Pending",
+    branchId: "br-east",
+    branchDisplayName: "Premier Properties Stratford",
+    recipientName: "James Carter",
+    recipientAddress: "48 Kensington Park Road, London, W11 3BU",
+    items: [
+      {
+        description: "Monthly property management & compliance administration",
+        quantity: 1,
+        unitPrice: 240,
+        amount: 240,
+      },
+      {
+        description: "Boiler pressure inspection & minor valve replacement",
+        quantity: 1,
+        unitPrice: 145,
+        amount: 145,
+      },
+    ],
+    subtotal: 385,
+    total: 385,
+    bankDetails: {
+      source: "saved",
+      savedAccountId: SAVED_INVOICE_BANK_ACCOUNTS[0].id,
+      label: SAVED_INVOICE_BANK_ACCOUNTS[0].label,
+      accountName: SAVED_INVOICE_BANK_ACCOUNTS[0].accountName,
+      bankName: SAVED_INVOICE_BANK_ACCOUNTS[0].bankName,
+      sortCode: SAVED_INVOICE_BANK_ACCOUNTS[0].sortCode,
+      accountNumber: SAVED_INVOICE_BANK_ACCOUNTS[0].accountNumber,
+    },
+    createdAt: "2026-12-10T10:15:00.000Z",
+    persistenceMode: "session_preview",
+  },
+  {
+    id: "inv-seed-1398",
+    reference: "INV-2026-1398",
+    invoiceDate: "2026-11-18",
+    dueDate: "2026-12-02",
+    propertySource: "custom",
+    propertyId: null,
+    propertyCode: "",
+    propertyAddress: "External Property – 24 High Street, London",
+    customPropertyName: "External Property – 24 High Street, London",
+    landlordId: "l-000124",
+    landlordName: "James Carter",
+    paymentStatus: "Paid",
+    branchId: "br-east",
+    branchDisplayName: "Premier Properties Stratford",
+    recipientName: "James Carter",
+    recipientAddress: "48 Kensington Park Road, London, W11 3BU",
+    items: [
+      {
+        description: "Pre-acquisition safety & damp survey coordination",
+        quantity: 1,
+        unitPrice: 275,
+        amount: 275,
+      },
+    ],
+    subtotal: 275,
+    total: 275,
+    bankDetails: {
+      source: "saved",
+      savedAccountId: SAVED_INVOICE_BANK_ACCOUNTS[0].id,
+      label: SAVED_INVOICE_BANK_ACCOUNTS[0].label,
+      accountName: SAVED_INVOICE_BANK_ACCOUNTS[0].accountName,
+      bankName: SAVED_INVOICE_BANK_ACCOUNTS[0].bankName,
+      sortCode: SAVED_INVOICE_BANK_ACCOUNTS[0].sortCode,
+      accountNumber: SAVED_INVOICE_BANK_ACCOUNTS[0].accountNumber,
+    },
+    createdAt: "2026-11-18T14:30:00.000Z",
+    persistenceMode: "session_preview",
+  },
+  {
+    id: "inv-seed-1395",
+    reference: "INV-2026-1395",
+    invoiceDate: "2026-11-28",
+    dueDate: "2026-12-12",
+    propertySource: "registered",
+    propertyId: "prop-003",
+    propertyCode: "P003",
+    propertyAddress: "78 Victoria Road, Essex CM1 1JR",
+    customPropertyName: null,
+    landlordId: "l-000125",
+    landlordName: "Sarah Wilson",
+    paymentStatus: "Overdue",
+    branchId: "br-essex",
+    branchDisplayName: "Aymont Property",
+    recipientName: "Sarah Wilson",
+    recipientAddress: "14 Chelmer Terrace, Chelmsford, CM1 1AA",
+    items: [
+      {
+        description: "Annual Gas Safety Certificate (CP12) renewal",
+        quantity: 1,
+        unitPrice: 120,
+        amount: 120,
+      },
+    ],
+    subtotal: 120,
+    total: 120,
+    bankDetails: {
+      source: "saved",
+      savedAccountId: SAVED_INVOICE_BANK_ACCOUNTS[2].id,
+      label: SAVED_INVOICE_BANK_ACCOUNTS[2].label,
+      accountName: SAVED_INVOICE_BANK_ACCOUNTS[2].accountName,
+      bankName: SAVED_INVOICE_BANK_ACCOUNTS[2].bankName,
+      sortCode: SAVED_INVOICE_BANK_ACCOUNTS[2].sortCode,
+      accountNumber: SAVED_INVOICE_BANK_ACCOUNTS[2].accountNumber,
+    },
+    createdAt: "2026-11-28T09:00:00.000Z",
+    persistenceMode: "session_preview",
+  },
+];
+
+export const RENT_PAYMENT_STATUS_OPTIONS: readonly RentIncomeRecord["status"][] = [
+  "Paid / Receipted",
+  "Part-paid",
+  "Unreceipted",
+  "Overdue",
+  "Awaiting Council Payment",
+] as const;
+
+const RENT_STATUS_SESSION_KEY = "premier_pms_finance_rent_status_overrides_v1";
+const RENT_STATUS_EVENT = "premier-pms:rent-status-updated";
+
+function subscribeRentStatusOverrides(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => callback();
+  window.addEventListener("storage", handler);
+  window.addEventListener(RENT_STATUS_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(RENT_STATUS_EVENT, handler);
+  };
+}
+
+function getRentStatusOverridesSnapshot(): string {
+  if (typeof window === "undefined") return "{}";
+  try {
+    return window.sessionStorage.getItem(RENT_STATUS_SESSION_KEY) ?? "{}";
+  } catch {
+    return "{}";
+  }
+}
+
+function getRentStatusOverridesServerSnapshot(): string {
+  return "{}";
+}
+
+export interface UpdateRentPaymentStatusPayload {
+  status: RentIncomeRecord["status"];
+  manualConfirmation: boolean;
+  note?: string;
+}
+
+export interface BulkMoneyReceivedPayload {
+  paymentDate: string;
+  method: PaymentMethod;
+  notes?: string;
+}
+
+export interface UpdateRentRecordPaymentPayload {
+  totalAmountReceived: number;
+  paymentDate: string;
+  method: PaymentMethod;
+  reference?: string;
+  notes?: string;
+}
+
+export interface AddRentIncomeRecordPayload {
+  tenantOrCouncilName: string;
+  payerType: "Tenant" | "Council";
+  propertyId: string;
+  propertyName: string;
+  unitName: string;
+  branch: FinanceBranch;
+  landlordName?: string;
+  rentPeriod: string;
+  dueDate: string;
+  amountDue: number;
+  amountPaid?: number;
+  paymentDate?: string;
+  method?: PaymentMethod;
+  reference?: string;
 }
 
 interface FinanceStoreContextValue {
@@ -99,6 +312,27 @@ interface FinanceStoreContextValue {
   recordRentPayment: (
     rentId: string,
     payload: RecordRentPaymentPayload
+  ) => { ok: boolean; error?: string };
+  bulkMarkRentMoneyReceived: (
+    rentIds: string[],
+    payload: BulkMoneyReceivedPayload
+  ) => {
+    ok: boolean;
+    updatedCount: number;
+    skippedCount: number;
+    totalReceived: number;
+    error?: string;
+  };
+  updateRentRecordPayment: (
+    rentId: string,
+    payload: UpdateRentRecordPaymentPayload
+  ) => { ok: boolean; error?: string };
+  addRentIncomeRecord: (
+    payload: AddRentIncomeRecordPayload
+  ) => { ok: boolean; record?: RentIncomeRecord; error?: string };
+  updateRentPaymentStatus: (
+    rentId: string,
+    payload: UpdateRentPaymentStatusPayload
   ) => { ok: boolean; error?: string };
   recordPayoutPayment: (
     payoutId: string,
@@ -137,16 +371,42 @@ export function FinanceStoreProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [rentRecords, setRentRecords] = useState<RentIncomeRecord[]>(
+  const [baseRentRecords, setRentRecords] = useState<RentIncomeRecord[]>(
     INITIAL_RENT_INCOME_RECORDS
   );
+
+  const overridesRaw = useSyncExternalStore(
+    subscribeRentStatusOverrides,
+    getRentStatusOverridesSnapshot,
+    getRentStatusOverridesServerSnapshot
+  );
+
+  const rentRecords = useMemo<RentIncomeRecord[]>(() => {
+    if (!overridesRaw || overridesRaw === "{}") return baseRentRecords;
+    try {
+      const overrides = JSON.parse(overridesRaw) as Record<
+        string,
+        RentIncomeRecord["status"]
+      >;
+      if (!overrides || typeof overrides !== "object") return baseRentRecords;
+      const validSet = new Set<string>(RENT_PAYMENT_STATUS_OPTIONS);
+      return baseRentRecords.map((rec) => {
+        const next = overrides[rec.id];
+        return next && validSet.has(next) ? { ...rec, status: next } : rec;
+      });
+    } catch {
+      return baseRentRecords;
+    }
+  }, [baseRentRecords, overridesRaw]);
   const [payoutRecords, setPayoutRecords] = useState<LandlordPayoutRecord[]>(
     INITIAL_LANDLORD_PAYOUTS
   );
   const [expenseRecords, setExpenseRecords] = useState<ExpenseRecord[]>(
     INITIAL_EXPENSE_RECORDS
   );
-  const [createdInvoices, setCreatedInvoices] = useState<CreatedInvoiceRecord[]>([]);
+  const [createdInvoices, setCreatedInvoices] = useState<CreatedInvoiceRecord[]>(
+    INITIAL_CREATED_INVOICES
+  );
   const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccountOption[]>(
     SAVED_INVOICE_BANK_ACCOUNTS
   );
@@ -187,6 +447,14 @@ export function FinanceStoreProvider({
       }
       if (!payload.items || payload.items.length === 0) {
         return { ok: false, error: "At least one invoice line item is required." };
+      }
+
+      const trimmedPropertyAddress = payload.propertyAddress.trim();
+      if (!trimmedPropertyAddress) {
+        return { ok: false, error: "Property address or custom property name is required." };
+      }
+      if (payload.propertySource === "registered" && !payload.propertyId) {
+        return { ok: false, error: "Please select a registered property." };
       }
 
       const normalizedItems: InvoiceLineItem[] = [];
@@ -236,7 +504,10 @@ export function FinanceStoreProvider({
               {
                 method: "POST",
                 body: {
-                  propertyId: payload.propertyId,
+                  ...(payload.propertyId ? { propertyId: payload.propertyId } : {}),
+                  ...(payload.propertySource === "custom"
+                    ? { customPropertyName: trimmedPropertyAddress }
+                    : {}),
                   invoiceType: "FEE",
                   payerType: "Tenant",
                   payerName: payload.recipientName.trim(),
@@ -268,9 +539,15 @@ export function FinanceStoreProvider({
           reference,
           invoiceDate: payload.invoiceDate,
           dueDate: payload.dueDate,
-          propertyId: payload.propertyId,
-          propertyCode: payload.propertyCode,
-          propertyAddress: payload.propertyAddress,
+          propertySource: payload.propertySource,
+          propertyId: payload.propertySource === "custom" ? null : payload.propertyId,
+          propertyCode: payload.propertySource === "custom" ? "" : payload.propertyCode,
+          propertyAddress: trimmedPropertyAddress,
+          customPropertyName:
+            payload.propertySource === "custom" ? trimmedPropertyAddress : null,
+          landlordId: payload.landlordId ?? null,
+          landlordName: payload.landlordName ?? null,
+          paymentStatus: payload.paymentStatus ?? "Pending",
           branchId: resolvedBranchId,
           branchDisplayName: brand.displayName,
           recipientName: payload.recipientName.trim(),
@@ -641,6 +918,389 @@ export function FinanceStoreProvider({
     [expenseRecords, isDuplicatePaymentReference]
   );
 
+  const updateRentPaymentStatus = useCallback(
+    (
+      rentId: string,
+      payload: UpdateRentPaymentStatusPayload
+    ): { ok: boolean; error?: string } => {
+      const target = rentRecords.find((r) => r.id === rentId);
+      if (!target) {
+        return { ok: false, error: "Payment record not found." };
+      }
+
+      if (!RENT_PAYMENT_STATUS_OPTIONS.includes(payload.status)) {
+        return { ok: false, error: "Selected payment status is not supported." };
+      }
+
+      const requiresManualReceiptConfirmation =
+        payload.status === "Paid / Receipted" || payload.status === "Part-paid";
+      if (
+        requiresManualReceiptConfirmation &&
+        payload.status !== target.status &&
+        !payload.manualConfirmation
+      ) {
+        return {
+          ok: false,
+          error:
+            "Please confirm that payment receipt has been manually verified before saving this status.",
+        };
+      }
+
+      const today = todayUkLabel();
+      setRentRecords((prev) =>
+        prev.map((rec) => {
+          if (rec.id !== rentId) return rec;
+          const noteSuffix = payload.note?.trim() ? ` — Note: ${payload.note.trim()}` : "";
+          return {
+            ...rec,
+            status: payload.status,
+            auditHistory: [
+              {
+                id: `${rec.id}-rs-${rec.auditHistory.length + 1}`,
+                timestamp: today,
+                actor: "Current User",
+                summary: `Payment status manually updated from "${rec.status}" to "${payload.status}"${noteSuffix}.`,
+                previousSnapshot: `Previous Status: ${rec.status}`,
+              },
+              ...rec.auditHistory,
+            ],
+          };
+        })
+      );
+
+      try {
+        const raw = window.sessionStorage.getItem(RENT_STATUS_SESSION_KEY);
+        const existing = raw
+          ? (JSON.parse(raw) as Record<string, RentIncomeRecord["status"]>)
+          : {};
+        existing[rentId] = payload.status;
+        window.sessionStorage.setItem(RENT_STATUS_SESSION_KEY, JSON.stringify(existing));
+        window.dispatchEvent(new Event(RENT_STATUS_EVENT));
+      } catch {
+        // Ignore storage errors
+      }
+
+      return { ok: true };
+    },
+    [rentRecords]
+  );
+
+  const bulkMarkRentMoneyReceived = useCallback(
+    (
+      rentIds: string[],
+      payload: BulkMoneyReceivedPayload
+    ): {
+      ok: boolean;
+      updatedCount: number;
+      skippedCount: number;
+      totalReceived: number;
+      error?: string;
+    } => {
+      const uniqueIds = Array.from(new Set(rentIds));
+      if (uniqueIds.length === 0) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          skippedCount: 0,
+          totalReceived: 0,
+          error: "Select at least one rent income record.",
+        };
+      }
+      if (!payload.paymentDate) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          skippedCount: 0,
+          totalReceived: 0,
+          error: "Payment date is required.",
+        };
+      }
+
+      const idSet = new Set(uniqueIds);
+      const today = todayUkLabel();
+      let updatedCount = 0;
+      let skippedCount = 0;
+      let totalReceived = 0;
+      const updatedStatuses: Record<string, RentIncomeRecord["status"]> = {};
+
+      for (const rec of rentRecords) {
+        if (!idSet.has(rec.id)) continue;
+        const remaining = calcRentBalance(rec);
+        if (remaining <= 0) {
+          skippedCount += 1;
+        } else {
+          updatedCount += 1;
+          totalReceived = roundCurrency(totalReceived + remaining);
+          updatedStatuses[rec.id] = "Paid / Receipted";
+        }
+      }
+
+      if (updatedCount === 0) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          skippedCount,
+          totalReceived: 0,
+          error: "All selected records are already fully paid.",
+        };
+      }
+
+      const batchStamp = payload.paymentDate.replace(/-/g, "");
+      setRentRecords((prev) =>
+        prev.map((rec) => {
+          if (!idSet.has(rec.id)) return rec;
+          const remaining = calcRentBalance(rec);
+          if (remaining <= 0) return rec;
+
+          const paymentRef = `BULK-${batchStamp}-${rec.invoiceNumber}-${rec.paymentHistory.length + 1}`;
+          return {
+            ...rec,
+            amountPaid: rec.amountDue,
+            status: "Paid / Receipted",
+            paymentHistory: [
+              {
+                id: `${rec.id}-rp-${rec.paymentHistory.length + 1}`,
+                paymentDate: payload.paymentDate,
+                amount: remaining,
+                method: payload.method,
+                reference: paymentRef,
+                recordedBy: "Sarah Jenkins",
+                notes: payload.notes?.trim() || "Bulk Money Received confirmation",
+              },
+              ...rec.paymentHistory,
+            ],
+            auditHistory: [
+              {
+                id: `${rec.id}-ra-${rec.auditHistory.length + 1}`,
+                timestamp: today,
+                actor: "Sarah Jenkins",
+                summary: `Bulk Money Received (${formatGbp(remaining, true)} via ${payload.method}). Status updated to Paid / Receipted; balance £0.00.`,
+                previousSnapshot: `Previous Amount Paid: ${formatGbp(rec.amountPaid, true)} (${rec.status})`,
+              },
+              ...rec.auditHistory,
+            ],
+          };
+        })
+      );
+
+      try {
+        const raw = window.sessionStorage.getItem(RENT_STATUS_SESSION_KEY);
+        const existing = raw
+          ? (JSON.parse(raw) as Record<string, RentIncomeRecord["status"]>)
+          : {};
+        Object.assign(existing, updatedStatuses);
+        window.sessionStorage.setItem(RENT_STATUS_SESSION_KEY, JSON.stringify(existing));
+        window.dispatchEvent(new Event(RENT_STATUS_EVENT));
+      } catch {
+        // Ignore storage errors
+      }
+
+      return { ok: true, updatedCount, skippedCount, totalReceived };
+    },
+    [rentRecords]
+  );
+
+  const updateRentRecordPayment = useCallback(
+    (
+      rentId: string,
+      payload: UpdateRentRecordPaymentPayload
+    ): { ok: boolean; error?: string } => {
+      const target = rentRecords.find((r) => r.id === rentId);
+      if (!target) return { ok: false, error: "Rent record not found." };
+
+      if (!Number.isFinite(payload.totalAmountReceived) || payload.totalAmountReceived < 0) {
+        return { ok: false, error: "Amount received must be £0.00 or greater." };
+      }
+      const nextPaid = roundCurrency(payload.totalAmountReceived);
+      if (nextPaid > target.amountDue) {
+        return {
+          ok: false,
+          error: `Amount received cannot exceed the rent due of ${formatGbp(target.amountDue, true)}.`,
+        };
+      }
+      if (!payload.paymentDate) {
+        return { ok: false, error: "Payment date is required." };
+      }
+
+      const delta = roundCurrency(nextPaid - target.amountPaid);
+      if (delta === 0) {
+        return { ok: true };
+      }
+
+      const explicitRef = payload.reference?.trim() ?? "";
+      if (explicitRef && isDuplicatePaymentReference(explicitRef)) {
+        return {
+          ok: false,
+          error: `Duplicate payment reference "${explicitRef}" already exists.`,
+        };
+      }
+
+      const remaining = roundCurrency(Math.max(0, target.amountDue - nextPaid));
+      const nextStatus: RentIncomeRecord["status"] =
+        remaining === 0
+          ? "Paid / Receipted"
+          : nextPaid > 0
+            ? "Part-paid"
+            : target.payerType === "Council"
+              ? "Awaiting Council Payment"
+              : "Unreceipted";
+
+      const today = todayUkLabel();
+      const autoRef =
+        explicitRef ||
+        `PMT-${payload.paymentDate.replace(/-/g, "")}-${target.invoiceNumber}-${target.paymentHistory.length + 1}`;
+
+      setRentRecords((prev) =>
+        prev.map((rec) => {
+          if (rec.id !== rentId) return rec;
+          const nextHistory =
+            delta > 0
+              ? [
+                  {
+                    id: `${rec.id}-rp-${rec.paymentHistory.length + 1}`,
+                    paymentDate: payload.paymentDate,
+                    amount: delta,
+                    method: payload.method,
+                    reference: autoRef,
+                    recordedBy: "Sarah Jenkins",
+                    notes:
+                      payload.notes?.trim() ||
+                      (remaining === 0
+                        ? "Final balance received via Edit Payment"
+                        : "Partial payment recorded via Edit Payment"),
+                  },
+                  ...rec.paymentHistory,
+                ]
+              : rec.paymentHistory;
+
+          return {
+            ...rec,
+            amountPaid: nextPaid,
+            status: nextStatus,
+            paymentHistory: nextHistory,
+            auditHistory: [
+              {
+                id: `${rec.id}-ra-${rec.auditHistory.length + 1}`,
+                timestamp: today,
+                actor: "Sarah Jenkins",
+                summary:
+                  delta > 0
+                    ? remaining === 0
+                      ? `Received ${formatGbp(delta, true)} (Total ${formatGbp(nextPaid, true)}). Status updated to Paid / Receipted.`
+                      : `Partial payment of ${formatGbp(delta, true)} received (Total ${formatGbp(nextPaid, true)}). Remaining balance: ${formatGbp(remaining, true)} (Part-paid).`
+                    : `Amount received adjusted to ${formatGbp(nextPaid, true)}. Remaining balance: ${formatGbp(remaining, true)} (${nextStatus}).`,
+                previousSnapshot: `Previous Amount Received: ${formatGbp(rec.amountPaid, true)} (${rec.status})`,
+              },
+              ...rec.auditHistory,
+            ],
+          };
+        })
+      );
+
+      try {
+        const raw = window.sessionStorage.getItem(RENT_STATUS_SESSION_KEY);
+        const existing = raw
+          ? (JSON.parse(raw) as Record<string, RentIncomeRecord["status"]>)
+          : {};
+        existing[rentId] = nextStatus;
+        window.sessionStorage.setItem(RENT_STATUS_SESSION_KEY, JSON.stringify(existing));
+        window.dispatchEvent(new Event(RENT_STATUS_EVENT));
+      } catch {
+        // Ignore storage errors
+      }
+
+      return { ok: true };
+    },
+    [rentRecords, isDuplicatePaymentReference]
+  );
+
+  const addRentIncomeRecord = useCallback(
+    (
+      payload: AddRentIncomeRecordPayload
+    ): { ok: boolean; record?: RentIncomeRecord; error?: string } => {
+      const name = payload.tenantOrCouncilName.trim();
+      if (!name) return { ok: false, error: "Tenant or council name is required." };
+      if (!payload.propertyName.trim()) {
+        return { ok: false, error: "Property is required." };
+      }
+      if (!payload.rentPeriod.trim()) {
+        return { ok: false, error: "Rent period is required." };
+      }
+      if (!payload.dueDate) {
+        return { ok: false, error: "Due date is required." };
+      }
+      if (!Number.isFinite(payload.amountDue) || payload.amountDue <= 0) {
+        return { ok: false, error: "Amount due must be greater than £0.00." };
+      }
+      const amountDue = roundCurrency(payload.amountDue);
+      const amountPaid = roundCurrency(Math.max(0, payload.amountPaid ?? 0));
+      if (amountPaid > amountDue) {
+        return { ok: false, error: "Initial amount received cannot exceed amount due." };
+      }
+
+      const maxNum = rentRecords.reduce((max, r) => {
+        const m = r.invoiceNumber.match(/(\d+)/);
+        return m ? Math.max(max, Number(m[1])) : max;
+      }, 1045);
+      const invoiceNumber = `INV-${maxNum + 1}`;
+      const remaining = roundCurrency(Math.max(0, amountDue - amountPaid));
+      const status: RentIncomeRecord["status"] =
+        remaining === 0
+          ? "Paid / Receipted"
+          : amountPaid > 0
+            ? "Part-paid"
+            : payload.payerType === "Council"
+              ? "Awaiting Council Payment"
+              : "Unreceipted";
+
+      const today = todayUkLabel();
+      const newRecord: RentIncomeRecord = {
+        id: `ri-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        invoiceNumber,
+        tenantOrCouncilName: name,
+        payerType: payload.payerType,
+        propertyId: payload.propertyId,
+        propertyName: payload.propertyName.trim(),
+        unitName: payload.unitName.trim() || "Whole Property",
+        branch: payload.branch,
+        landlordName: payload.landlordName?.trim() || "Premier Portfolio Landlord",
+        rentPeriod: payload.rentPeriod.trim(),
+        dueDate: payload.dueDate,
+        amountDue,
+        amountPaid,
+        status,
+        paymentHistory:
+          amountPaid > 0
+            ? [
+                {
+                  id: `ri-new-rp-1`,
+                  paymentDate: payload.paymentDate || payload.dueDate,
+                  amount: amountPaid,
+                  method:
+                    payload.method ??
+                    (payload.payerType === "Council" ? "Council BACS" : "Bank Transfer (BACS)"),
+                  reference: payload.reference?.trim() || `INIT-${invoiceNumber}`,
+                  recordedBy: "Sarah Jenkins",
+                  notes: "Initial payment recorded on creation",
+                },
+              ]
+            : [],
+        auditHistory: [
+          {
+            id: `ri-new-ra-1`,
+            timestamp: today,
+            actor: "Sarah Jenkins",
+            summary: `Rent income record ${invoiceNumber} created for ${name} (${formatGbp(amountDue, true)}).`,
+          },
+        ],
+      };
+
+      setRentRecords((prev) => [newRecord, ...prev]);
+      return { ok: true, record: newRecord };
+    },
+    [rentRecords]
+  );
+
   return (
     <FinanceStoreContext.Provider
       value={{
@@ -653,6 +1313,10 @@ export function FinanceStoreProvider({
         isDuplicateInvoiceReference,
         createInvoice,
         recordRentPayment,
+        bulkMarkRentMoneyReceived,
+        updateRentRecordPayment,
+        addRentIncomeRecord,
+        updateRentPaymentStatus,
         recordPayoutPayment,
         addExpense,
         updateExpense,
