@@ -72,6 +72,16 @@ export const createPropertySchema = z.object({
 export const updatePropertySchema = createPropertySchema.partial().extend({
   hasRepair: z.boolean().optional(),
   hasComplaint: z.boolean().optional(),
+  images: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        url: z.string().min(1),
+        caption: z.string().default(""),
+        uploadedAt: z.string().optional(),
+      })
+    )
+    .optional(),
 });
 
 // ============================================================================
@@ -432,6 +442,20 @@ export async function updateProperty(
   }
 
   const updated = await withTransaction(async (tx) => {
+    if (input.images !== undefined) {
+      await tx.propertyImage.deleteMany({ where: { propertyId: id } });
+      if (input.images.length > 0) {
+        await tx.propertyImage.createMany({
+          data: input.images.map((img) => ({
+            propertyId: id,
+            url: img.url,
+            caption: img.caption ?? "",
+            uploadedAt: img.uploadedAt ? new Date(img.uploadedAt) : new Date(),
+          })),
+        });
+      }
+    }
+
     const prop = await tx.property.update({
       where: { id },
       data: {
@@ -467,7 +491,11 @@ export async function updateProperty(
           : {}),
         ...(input.hasRepair !== undefined ? { hasRepair: input.hasRepair } : {}),
         ...(input.hasComplaint !== undefined ? { hasComplaint: input.hasComplaint } : {}),
-        ...(input.heroImage !== undefined ? { heroImage: input.heroImage } : {}),
+        ...(input.heroImage !== undefined
+          ? { heroImage: input.heroImage }
+          : input.images && input.images.length > 0 && !existing.heroImage
+          ? { heroImage: input.images[0].url }
+          : {}),
       },
       include: PROPERTY_INCLUDE,
     });

@@ -1,7 +1,10 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { API_BASE_URL, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import { adminService, propertiesService, tenantsService } from "@/services/api";
+import { useAuth } from "@/hooks/use-auth";
+import type { Tenant as ApiTenant } from "@/types/entities";
 import {
   TENANT_INSPECTION_PHOTO_CATEGORIES,
   formatTenantBranchId,
@@ -34,8 +37,10 @@ async function uploadTenancyAgreementToBackend(
   file: File,
   meta: {
     name: string;
+    category?: string;
     tenantId: string;
-    propertyId: string;
+    propertyId?: string | null;
+    branchId?: string;
     entityReference: string;
   }
 ): Promise<{ id?: string; webViewUrl?: string | null } | null> {
@@ -43,10 +48,17 @@ async function uploadTenancyAgreementToBackend(
   const form = new FormData();
   form.append("file", file);
   form.append("name", meta.name);
-  form.append("category", "Lease Agreement");
+  form.append("category", meta.category ?? "Lease Agreement");
   form.append("entityType", "Tenant");
-  form.append("ownerId", meta.tenantId);
-  form.append("propertyId", meta.propertyId);
+  if (/^[0-9a-f-]{36}$/i.test(meta.tenantId)) {
+    form.append("ownerId", meta.tenantId);
+  }
+  if (meta.propertyId && /^[0-9a-f-]{36}$/i.test(meta.propertyId)) {
+    form.append("propertyId", meta.propertyId);
+  }
+  if (meta.branchId && /^[0-9a-f-]{36}$/i.test(meta.branchId)) {
+    form.append("branchId", meta.branchId);
+  }
   form.append("entityReference", meta.entityReference);
 
   const response = await fetch(`${API_BASE_URL}/files`, {
@@ -103,6 +115,7 @@ export interface CreateTenantPayload {
     name: string;
     category: TenantDocumentCategory;
     fileSize: string;
+    file?: File;
   }[];
 }
 
@@ -195,7 +208,107 @@ function todayUkLabel(): string {
 }
 
 export function TenantsStoreProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useAuth();
   const [tenants, setTenants] = useState<TenantRecord[]>(INITIAL_TENANTS_DATA);
+
+  useEffect(() => {
+    if (IS_MOCK_MODE || !isAuthenticated) return;
+    let active = true;
+    tenantsService
+      .list()
+      .then((apiTenants: ApiTenant[]) => {
+        if (!active || !apiTenants.length) return;
+        setTenants((prev) => {
+          const existingCodes = new Set(prev.map((t) => t.tenantCode.toLowerCase()));
+          const existingIds = new Set(prev.map((t) => t.id.toLowerCase()));
+          const mappedNew: TenantRecord[] = apiTenants
+            .filter(
+              (at) =>
+                !existingIds.has(at.id.toLowerCase()) &&
+                !existingCodes.has(at.code.toLowerCase())
+            )
+            .map((at) => {
+              const parts = at.name.trim().split(/\s+/);
+              const firstName = parts[0] || at.name;
+              const lastName = parts.slice(1).join(" ") || "-";
+              const tenantType: TenantBookingType =
+                at.type === "Council / Housing" ? "Council" : "Private";
+              const rawStatus = String(at.status);
+              const normalizedStatus: TenantRecordStatus =
+                rawStatus === "Former" || rawStatus === "Archived"
+                  ? "Archived"
+                  : rawStatus === "Notice Given" ||
+                    rawStatus === "Notice Period" ||
+                    rawStatus === "Notice"
+                  ? "Notice"
+                  : "Active";
+              return {
+                id: at.id,
+                tenantCode: at.code,
+                status: normalizedStatus,
+                profile: {
+                  title: "Mr",
+                  firstName,
+                  lastName,
+                  fullName: at.name,
+                  dateOfBirth: "—",
+                  phone: at.phone,
+                  email: at.email,
+                  emergencyContact: {
+                    name: "Not provided",
+                    relationship: "Other",
+                    phone: "—",
+                  },
+                },
+                placement: {
+                  tenantType,
+                  propertyId: at.propertyId || "",
+                  propertyName: at.propertyTitle || "Unassigned",
+                  postcode: "",
+                  unitName: at.unitCode || "Whole Property",
+                  branch: (at.branchName?.includes("Essex")
+                    ? "Essex"
+                    : at.branchName?.includes("Kent")
+                    ? "Kent"
+                    : "London") as "London" | "Essex" | "Kent",
+                  moveInDate: at.moveInDate || "—",
+                  leaseEndDate: "—",
+                  monthlyRent: at.monthlyRent,
+                  rentFrequency: "Monthly",
+                  depositAmount: 0,
+                  depositSchemeRef: "Pending",
+                  currentBalance: at.balance,
+                  guarantor: "No",
+                  rightToRent: "Verified",
+                  leaseId: `L-${at.code}`,
+                  agreementDocument: "",
+                  agreementDocumentUrl: null,
+                  eSignatureStatus: "Not Sent",
+                  signedOn: "Pending signature",
+                  councilAuthority: at.councilName ?? undefined,
+                },
+                documents: [],
+                tenancyHistory: [],
+                recordHistory: [
+                  {
+                    id: `${at.id}-ev-1`,
+                    label: "Synced from PostgreSQL",
+                    dateLabel: at.moveInDate || todayUkLabel(),
+                    recorded: true,
+                  },
+                ],
+                correspondence: [],
+                notes: [],
+              };
+            });
+          return mappedNew.length > 0 ? [...mappedNew, ...prev] : prev;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
   const [tenantInspections, setTenantInspections] = useState<TenantInspectionRecord[]>(() => {
     // Seed 1 pending inspection linked to an existing active tenant (no fabricated completed submissions)
     const firstActive = INITIAL_TENANTS_DATA.find((t) => t.status === "Active");
@@ -269,14 +382,6 @@ export function TenantsStoreProvider({ children }: { children: React.ReactNode }
       );
 
       if (payload.tenancyAgreement) {
-        if (!IS_MOCK_MODE && payload.tenancyAgreement.file) {
-          void uploadTenancyAgreementToBackend(payload.tenancyAgreement.file, {
-            name: payload.tenancyAgreement.name,
-            tenantId: id,
-            propertyId: property.propertyId,
-            entityReference: `${code} — ${fullName}`,
-          });
-        }
         initialDocs.unshift({
           id: `${id}-doc-agreement`,
           name: payload.tenancyAgreement.name,
@@ -288,6 +393,78 @@ export function TenantsStoreProvider({ children }: { children: React.ReactNode }
           fileSize: payload.tenancyAgreement.fileSize,
           previewUrl: payload.tenancyAgreement.previewUrl ?? null,
         });
+      }
+
+      if (!IS_MOCK_MODE) {
+        void (async () => {
+          try {
+            const [branches, dbProps] = await Promise.all([
+              adminService.listBranches().catch(() => []),
+              propertiesService.list().catch(() => []),
+            ]);
+            const matchedDbProp = dbProps.find(
+              (p) => p.id === payload.propertyId || p.code === payload.propertyId
+            );
+            const resolvedBranchId = matchedDbProp?.branchId ?? branches[0]?.id;
+            if (!resolvedBranchId) return;
+
+            const createdInDb = await tenantsService.create({
+              name: fullName,
+              type: payload.tenantType === "Council" ? "Council / Housing" : "Private",
+              councilName: payload.councilAuthority ?? null,
+              email: payload.email.trim(),
+              phone: payload.phone.trim(),
+              propertyId: matchedDbProp?.id ?? "",
+              propertyTitle: matchedDbProp?.title ?? property?.propertyName ?? payload.propertyId,
+              unitCode: payload.unitName,
+              branchId: resolvedBranchId,
+              branchName: matchedDbProp?.branchName ?? branches[0]?.name ?? "East London",
+              moveInDate: payload.moveInDate || new Date().toISOString().slice(0, 10),
+              monthlyRent: payload.monthlyRent,
+              balance: 0,
+              status: "Active",
+            });
+
+            setTenants((prev) =>
+              prev.map((t) =>
+                t.id === id
+                  ? { ...t, id: createdInDb.id, tenantCode: createdInDb.code }
+                  : t
+              )
+            );
+
+            if (payload.tenancyAgreement?.file) {
+              await uploadTenancyAgreementToBackend(payload.tenancyAgreement.file, {
+                name: payload.tenancyAgreement.name,
+                category: "Lease Agreement",
+                tenantId: createdInDb.id,
+                propertyId: matchedDbProp?.id ?? null,
+                branchId: resolvedBranchId,
+                entityReference: `${createdInDb.code} — ${fullName}`,
+              });
+            }
+
+            for (const doc of payload.uploadedDocuments ?? []) {
+              if (!doc.file) continue;
+              const mappedCat =
+                doc.category === "Right to Rent"
+                  ? "Right to Rent"
+                  : doc.category === "Tenancy Agreement" || doc.category === "Tenancy"
+                  ? "Lease Agreement"
+                  : "Tenant ID";
+              await uploadTenancyAgreementToBackend(doc.file, {
+                name: doc.name,
+                category: mappedCat,
+                tenantId: createdInDb.id,
+                propertyId: matchedDbProp?.id ?? null,
+                branchId: resolvedBranchId,
+                entityReference: `${createdInDb.code} — ${fullName}`,
+              });
+            }
+          } catch (err) {
+            console.error("Failed to persist tenant to database:", err);
+          }
+        })();
       }
 
       const record: TenantRecord = {

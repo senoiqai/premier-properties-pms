@@ -1032,6 +1032,7 @@ function SingleRentablePropertyView({
           fileSize: item.fileSize,
           fileType: mappedType,
           expiryDate: item.expiryDate.trim() || null,
+          file: item.file,
         });
         existingKeys.add(dedupeKey);
         successCount += 1;

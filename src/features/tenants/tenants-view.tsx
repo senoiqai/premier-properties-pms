@@ -887,7 +887,7 @@ function TenantStatusBadge({ status }: { status: TenantRecordStatus }) {
     },
   };
 
-  const s = styles[status];
+  const s = styles[status] ?? styles.Active;
   return (
     <span
       className={cn(

@@ -109,6 +109,7 @@ interface StagedUploadFile {
   fileSize: string;
   category: TenantDocumentCategory;
   progress: number;
+  file?: File;
 }
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
@@ -291,6 +292,7 @@ export function AddTenantView() {
         fileSize: formatBytes(file.size),
         category: "ID & Supporting",
         progress: 35,
+        file,
       });
     }
 
@@ -348,6 +350,7 @@ export function AddTenantView() {
         name: d.name,
         category: d.category,
         fileSize: d.fileSize,
+        file: d.file,
       })),
     });
 

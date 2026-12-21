@@ -933,23 +933,48 @@ export const canonicalPropertiesService = {
     propertyId: string,
     input: AddCanonicalDocumentInput
   ): Promise<CanonicalDocumentRecord> {
-    await delay(80);
-    const prop = sessionStore.properties.find((p) => p.id === propertyId);
+    let prop = sessionStore.properties.find((p) => p.id === propertyId);
+    if (!prop && !IS_MOCK_MODE) {
+      prop = (await this.getPropertyById(propertyId)) ?? undefined;
+    }
     if (!prop) throw new Error("Property not found");
     const today = new Date().toISOString().slice(0, 10);
     let id = nextSessionId("doc-prop");
     let previewUrl = input.previewUrl ?? null;
 
-    if (!IS_MOCK_MODE && input.file) {
-      const uploaded = await uploadToBackendFilesApi(input.file, {
-        name: input.name,
-        category: input.category,
-        propertyId: prop.id,
-        branchId: prop.branchId,
-        entityReference: `${prop.code} — ${prop.title}`,
-      });
-      if (uploaded?.id) id = uploaded.id;
-      if (uploaded?.webViewUrl) previewUrl = uploaded.webViewUrl;
+    if (!IS_MOCK_MODE) {
+      if (input.file) {
+        const uploaded = await uploadToBackendFilesApi(input.file, {
+          name: input.name,
+          category: input.category,
+          propertyId: prop.id,
+          branchId: prop.branchId,
+          entityReference: `${prop.code} — ${prop.title}`,
+        });
+        if (uploaded?.id) id = uploaded.id;
+        if (uploaded?.webViewUrl) previewUrl = uploaded.webViewUrl;
+      } else {
+        const createdMeta = await apiRequest<{ id?: string; webViewUrl?: string | null }>(
+          "/files",
+          {
+            method: "POST",
+            body: {
+              name: input.name,
+              category: input.category,
+              entityType: "Property",
+              entityReference: `${prop.code} — ${prop.title}`,
+              propertyId: prop.id,
+              branchId: prop.branchId,
+              fileSize: input.fileSize,
+              fileType: input.fileType,
+            },
+          }
+        );
+        if (createdMeta?.id) id = createdMeta.id;
+        if (createdMeta?.webViewUrl) previewUrl = createdMeta.webViewUrl;
+      }
+    } else {
+      await delay(80);
     }
 
     const created: CanonicalDocumentRecord = {
