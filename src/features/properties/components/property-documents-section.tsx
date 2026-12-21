@@ -45,7 +45,17 @@ export interface StagedSlotFile {
   fileType: DocumentFile["fileType"];
 }
 
+export interface ComplianceSlotMetadata {
+  epcRating?: string;
+  expiryDate?: string;
+  contractorName?: string;
+  contractorId?: string;
+}
+
 export type PropertyDocumentsDraftMap = Partial<Record<PropertyDocumentSlot, StagedSlotFile>>;
+export type PropertySlotMetadataMap = Partial<
+  Record<PropertyDocumentSlot, ComplianceSlotMetadata>
+>;
 
 export function formatSlotFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -105,6 +115,15 @@ interface PropertyDocumentsSectionProps {
   mode: "add" | "edit";
   /** Newly staged uploads keyed by document slot. */
   stagedFiles: PropertyDocumentsDraftMap;
+  /** Optional compliance metadata keyed by document slot (EPC rating, expiry date, contractor). */
+  slotMetadata?: PropertySlotMetadataMap;
+  /** Callback when compliance metadata fields change. */
+  onChangeSlotMetadata?: (
+    slot: PropertyDocumentSlot,
+    patch: Partial<ComplianceSlotMetadata>
+  ) => void;
+  /** Optional contractor suggestions for EPC / EICR / Gas Safety. */
+  contractors?: { id: string; companyName: string }[];
   /** Existing saved documents on the property keyed by slot (Edit mode). */
   existingBySlot?: Partial<Record<PropertyDocumentSlot, CanonicalDocumentRecord>>;
   /** Slots whose existing document is marked for removal on save (Edit mode). */
@@ -138,6 +157,9 @@ interface PropertyDocumentsSectionProps {
 export function PropertyDocumentsSection({
   mode,
   stagedFiles,
+  slotMetadata,
+  onChangeSlotMetadata,
+  contractors = [],
   existingBySlot = {},
   removedSlots = {},
   customSections = [],
@@ -163,6 +185,22 @@ export function PropertyDocumentsSection({
   const customInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [slotErrors, setSlotErrors] = useState<Partial<Record<PropertyDocumentSlot, string>>>({});
   const [customFileErrors, setCustomFileErrors] = useState<Record<string, string | undefined>>({});
+  const [internalMetadata, setInternalMetadata] = useState<PropertySlotMetadataMap>({});
+
+  const effectiveMetadata = slotMetadata ?? internalMetadata;
+  const updateSlotMeta = (
+    slot: PropertyDocumentSlot,
+    patch: Partial<ComplianceSlotMetadata>
+  ) => {
+    if (onChangeSlotMetadata) {
+      onChangeSlotMetadata(slot, patch);
+    } else {
+      setInternalMetadata((prev) => ({
+        ...prev,
+        [slot]: { ...prev[slot], ...patch },
+      }));
+    }
+  };
 
   // Inline "Add New" custom section form state
   const [addingSection, setAddingSection] = useState(false);
@@ -577,9 +615,90 @@ export function PropertyDocumentsSection({
                   )}
                 </div>
               </div>
+
+              {/* Compliance metadata fields per certificate type */}
+              <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#F0ECE4] pt-2.5 sm:grid-cols-3">
+                {slot === "EPC" && (
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor={`doc-epc-rating-${slot}`}
+                      className="text-[11px] font-medium text-[#4B5563]"
+                    >
+                      EPC Rating
+                    </Label>
+                    <select
+                      id={`doc-epc-rating-${slot}`}
+                      value={effectiveMetadata[slot]?.epcRating ?? ""}
+                      onChange={(e) => updateSlotMeta(slot, { epcRating: e.target.value })}
+                      className="flex h-8 w-full rounded-md border border-[#DCD6CC] bg-white px-2.5 text-xs text-[#102541]"
+                    >
+                      <option value="">Select rating</option>
+                      {["A+", "A", "B", "C", "D", "E", "F", "G"].map((rating) => (
+                        <option key={rating} value={rating}>
+                          {rating}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <Label
+                    htmlFor={`doc-expiry-${slot}`}
+                    className="text-[11px] font-medium text-[#4B5563]"
+                  >
+                    Expiry Date
+                  </Label>
+                  <Input
+                    id={`doc-expiry-${slot}`}
+                    type="date"
+                    value={effectiveMetadata[slot]?.expiryDate ?? ""}
+                    onChange={(e) => updateSlotMeta(slot, { expiryDate: e.target.value })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+
+                {(slot === "EPC" ||
+                  slot === "EICR" ||
+                  slot === "Gas Safety Certificate") && (
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor={`doc-contractor-${slot}`}
+                      className="text-[11px] font-medium text-[#4B5563]"
+                    >
+                      Contractor
+                    </Label>
+                    <Input
+                      id={`doc-contractor-${slot}`}
+                      list={contractors.length > 0 ? "compliance-contractors-list" : undefined}
+                      placeholder="Contractor / Engineer name"
+                      value={effectiveMetadata[slot]?.contractorName ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const matched = contractors.find(
+                          (c) => c.companyName.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        updateSlotMeta(slot, {
+                          contractorName: val,
+                          contractorId: matched?.id,
+                        });
+                      }}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
+
+        {contractors.length > 0 && (
+          <datalist id="compliance-contractors-list">
+            {contractors.map((c) => (
+              <option key={c.id} value={c.companyName} />
+            ))}
+          </datalist>
+        )}
 
         {/* Custom Per-Property Document Sections (below Property Licence) */}
         {customSections.map((section) => {

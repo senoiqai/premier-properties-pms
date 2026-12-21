@@ -107,6 +107,7 @@ import type {
   PropertyType,
   RentableProperty,
 } from "@/types/entities";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import { cn, formatDate } from "@/lib/utils";
 
 const DETAIL_TABS = [
@@ -275,6 +276,15 @@ function PropertyDetailsRouteContent({ propertyId }: { propertyId: string }) {
   }
 
   if (resolution.kind === "not_found") {
+    if (!IS_MOCK_MODE) {
+      return (
+        <SingleRentablePropertyView
+          canonicalPropertyId={propertyId}
+          matchedVia="canonical_property_id"
+          requestedId={propertyId}
+        />
+      );
+    }
     return (
       <div className="space-y-4">
         <Link
@@ -1202,15 +1212,15 @@ function SingleRentablePropertyView({
 
               <p className="text-[11px] text-[#6B7280]">
                 Canonical ID: <span className="font-mono">{property.id}</span>
-                {property.legacyRefs.legacyPropertyId && (
+                {property.legacyRefs?.legacyPropertyId && (
                   <>
                     {" · "}Legacy Ref:{" "}
                     <span className="font-mono">
                       {property.legacyRefs.legacyPropertyId}
-                      {property.legacyRefs.legacyUnitId
+                      {property.legacyRefs?.legacyUnitId
                         ? ` / ${property.legacyRefs.legacyUnitId}`
                         : ""}
-                      {property.legacyRefs.legacyUnitCode
+                      {property.legacyRefs?.legacyUnitCode
                         ? ` (${property.legacyRefs.legacyUnitCode})`
                         : ""}
                     </span>

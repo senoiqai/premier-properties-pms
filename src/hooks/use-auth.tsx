@@ -6,6 +6,31 @@ import { authService } from "@/services/api";
 import { MOCK_USERS } from "@/services/mock/data";
 import type { AuthUser, UserRole } from "@/types/entities";
 
+const SESSION_CACHE_KEY = "pp_auth_user_v1";
+
+function readCachedUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(user: AuthUser | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (user) {
+      window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(user));
+    } else {
+      window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
@@ -20,8 +45,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Default to signed-in Director in mock preview mode so routes are immediately inspectable,
-  // while Login page allows full sign-in / sign-out testing.
   const [user, setUser] = useState<AuthUser | null>(() =>
     IS_MOCK_MODE ? MOCK_USERS[0] : null
   );
@@ -29,19 +52,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (IS_MOCK_MODE) return;
+
+    // Hydrate optimistically from sessionStorage for instant UI navigation,
+    // while /auth/session authoritatively validates the HttpOnly cookie in the background.
+    const cached = readCachedUser();
+    if (cached) {
+      setUser(cached);
+      setIsLoading(false);
+    }
+
     let active = true;
     apiRequest<{ user: AuthUser }>("/auth/session")
       .then((res) => {
-        if (active && res?.user) {
+        if (!active) return;
+        if (res?.user) {
           setUser(res.user);
+          writeCachedUser(res.user);
+        } else {
+          setUser(null);
+          writeCachedUser(null);
         }
       })
       .catch(() => {
-        if (active) setUser(null);
+        if (!active) return;
+        setUser(null);
+        writeCachedUser(null);
       })
       .finally(() => {
         if (active) setIsLoading(false);
       });
+
     return () => {
       active = false;
     };
@@ -50,11 +90,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await authService.signIn(email, password);
     setUser(result.user);
+    if (!IS_MOCK_MODE) {
+      writeCachedUser(result.user);
+    }
   }, []);
 
   const signOut = useCallback(() => {
     setUser(null);
     if (!IS_MOCK_MODE) {
+      writeCachedUser(null);
       apiRequest("/auth/sign-out", { method: "POST" }).catch(() => undefined);
     }
   }, []);

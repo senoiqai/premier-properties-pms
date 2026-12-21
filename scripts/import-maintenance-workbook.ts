@@ -168,7 +168,12 @@ async function main() {
 
     if (!isDryRun) {
       await prisma.maintenanceJob.upsert({
-        where: { externalItemId: itemId },
+        where: {
+          externalSource_externalItemId: {
+            externalSource: "monday_workbook",
+            externalItemId: itemId,
+          },
+        },
         update: {
           title: name,
           status: mapCompletionStatus(completionStatusRaw),
@@ -230,7 +235,12 @@ async function main() {
 
     if (!isDryRun) {
       const job = await prisma.maintenanceJob.findUnique({
-        where: { externalItemId: itemId },
+        where: {
+          externalSource_externalItemId: {
+            externalSource: "monday_workbook",
+            externalItemId: itemId,
+          },
+        },
       });
       if (job) {
         await prisma.maintenanceUpdate.upsert({

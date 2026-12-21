@@ -139,6 +139,21 @@ export function fail(
     }
   }
 
+  if (error instanceof Prisma.PrismaClientInitializationError) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: {
+          code: "DATABASE_UNAVAILABLE",
+          message:
+            "Database is not reachable on localhost:5432. Please start PostgreSQL / Docker Desktop and try again.",
+        },
+        requestId,
+      },
+      { status: 503 }
+    );
+  }
+
   console.error(`[API_ERROR] requestId=${requestId}`, error);
   return NextResponse.json(
     {

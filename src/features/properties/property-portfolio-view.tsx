@@ -21,7 +21,9 @@ import { BranchScopeBar } from "@/components/shared/branch-scope-bar";
 import {
   PropertyDocumentsSection,
   validateCustomSectionName,
+  type ComplianceSlotMetadata,
   type PropertyDocumentsDraftMap,
+  type PropertySlotMetadataMap,
   type StagedSlotFile,
 } from "@/features/properties/components/property-documents-section";
 import { Button } from "@/components/ui/button";
@@ -47,7 +49,12 @@ import {
 } from "@/components/ui/dialog";
 import { useBranch } from "@/hooks/use-branch";
 import { usePermissions } from "@/hooks/use-permissions";
-import { canonicalPropertiesService, landlordsService } from "@/services/api";
+import {
+  canonicalPropertiesService,
+  complianceService,
+  landlordsService,
+} from "@/services/api";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import type { InitialDocumentAttachmentInput } from "@/services/api/canonical-properties-service";
 import type {
   BuildingGroup,
@@ -134,7 +141,7 @@ const INITIAL_ADD_FORM: AddPropertyFormState = {
   roomLayout: "",
   bedrooms: "",
   bathrooms: "",
-  branchId: "br-east",
+  branchId: "",
   area: "",
   landlordId: "unassigned",
   targetRent: "",
@@ -283,6 +290,7 @@ function PropertyPortfolioContent() {
   const [addError, setAddError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [stagedSlotDocs, setStagedSlotDocs] = useState<PropertyDocumentsDraftMap>({});
+  const [stagedSlotMetadata, setStagedSlotMetadata] = useState<PropertySlotMetadataMap>({});
   const [customDocSections, setCustomDocSections] = useState<CustomPropertyDocumentSection[]>([]);
   const [stagedCustomDocs, setStagedCustomDocs] = useState<Record<string, StagedSlotFile>>({});
   const customSectionSeqRef = useRef(0);
@@ -431,10 +439,19 @@ function PropertyPortfolioContent() {
   };
 
   const effectiveAddBranchId = useMemo(() => {
-    if (addForm.branchId && canAccessBranch(addForm.branchId)) {
+    if (
+      addForm.branchId &&
+      accessibleBranches.some((b) => b.id === addForm.branchId) &&
+      canAccessBranch(addForm.branchId)
+    ) {
       return addForm.branchId;
     }
-    if (activeBranchId && activeBranchId !== "all" && canAccessBranch(activeBranchId)) {
+    if (
+      activeBranchId &&
+      activeBranchId !== "all" &&
+      accessibleBranches.some((b) => b.id === activeBranchId) &&
+      canAccessBranch(activeBranchId)
+    ) {
       return activeBranchId;
     }
     return accessibleBranches[0]?.id ?? "";
@@ -572,11 +589,51 @@ function PropertyPortfolioContent() {
           initialDocuments: docsToAttach,
         });
 
+      if (!IS_MOCK_MODE) {
+        const slotToCertType = {
+          EPC: "EPC Rating",
+          EICR: "EICR Electrical",
+          "Gas Safety Certificate": "Gas Safety (CP12)",
+          "Property Licence": "HMO Licence",
+        } as const;
+
+        for (const slot of PROPERTY_DOCUMENT_SLOTS) {
+          const meta = stagedSlotMetadata[slot];
+          const attachedDoc = createdDocuments.find((d) => d.documentSlot === slot);
+          if (
+            meta?.expiryDate ||
+            meta?.epcRating ||
+            meta?.contractorName ||
+            attachedDoc
+          ) {
+            await complianceService
+              .create({
+                certificateType: slotToCertType[slot],
+                certificateNumber: `${property.code}-${slot.replace(/\s+/g, "").toUpperCase()}`,
+                propertyId: property.id,
+                propertyTitle: property.title,
+                branchId: property.branchId,
+                branchName: property.branchName,
+                issuedDate: null,
+                expiryDate: meta?.expiryDate || null,
+                provider: meta?.contractorName || "",
+                epcRating: meta?.epcRating || null,
+                contractorId: meta?.contractorId || null,
+                contractorName: meta?.contractorName || null,
+                status: "Valid",
+                documentName: attachedDoc?.name ?? null,
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
+
       setProperties((prev) => [property, ...prev]);
       setStoreVersion((v) => v + 1);
       setAddOpen(false);
       setAddForm(INITIAL_ADD_FORM);
       setStagedSlotDocs({});
+      setStagedSlotMetadata({});
       setCustomDocSections([]);
       setStagedCustomDocs({});
       const docSummary =
@@ -584,8 +641,12 @@ function PropertyPortfolioContent() {
           ? ` with ${createdDocuments.length} attached document${createdDocuments.length > 1 ? "s" : ""}`
           : "";
       toast.success(
-        `${property.code} created & linked to key ${createdKey.keyTag}${docSummary} (Frontend session preview)`
+        IS_MOCK_MODE
+          ? `${property.code} created & linked to key ${createdKey.keyTag}${docSummary} (Frontend session preview)`
+          : `${property.code} saved to database & linked to key ${createdKey.keyTag}${docSummary}`
       );
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "Failed to save property.");
     } finally {
       setIsSubmitting(false);
     }
@@ -1662,6 +1723,13 @@ function PropertyPortfolioContent() {
             <PropertyDocumentsSection
               mode="add"
               stagedFiles={stagedSlotDocs}
+              slotMetadata={stagedSlotMetadata}
+              onChangeSlotMetadata={(slot, patch: Partial<ComplianceSlotMetadata>) =>
+                setStagedSlotMetadata((prev) => ({
+                  ...prev,
+                  [slot]: { ...prev[slot], ...patch },
+                }))
+              }
               customSections={customDocSections}
               stagedCustomFiles={stagedCustomDocs}
               onSelectFile={handleSelectSlotDoc}

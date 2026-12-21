@@ -325,6 +325,9 @@ export interface ComplianceItem {
   issuedDate: string | null;
   expiryDate: string | null;
   provider: string;
+  epcRating?: string | null;
+  contractorId?: string | null;
+  contractorName?: string | null;
   status: ComplianceStatus;
   documentName: string | null;
 }

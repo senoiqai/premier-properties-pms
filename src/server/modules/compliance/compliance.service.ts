@@ -39,16 +39,26 @@ export const createComplianceSchema = z.object({
     "Fire Risk Assessment",
     "Legionella Check",
   ]),
-  certificateNumber: z.string().trim().min(2).max(120),
+  certificateNumber: z.string().trim().min(1).max(120).default("PENDING"),
   propertyId: z.string().uuid(),
-  unitId: z.string().uuid().optional().nullable(),
+  unitId: z.preprocess((v) => (v === "" ? null : v), z.string().uuid().nullable().optional()),
   issuedDate: z.string().nullable().optional(),
   expiryDate: z.string().nullable().optional(),
   provider: z.string().trim().default(""),
-  epcRating: z.string().trim().optional().nullable(),
-  documentId: z.string().uuid().optional().nullable(),
+  contractorId: z.preprocess(
+    (v) => (v === "" ? null : v),
+    z.string().uuid().nullable().optional()
+  ),
+  contractorName: z.string().trim().max(160).nullable().optional(),
+  epcRating: z.string().trim().max(10).optional().nullable(),
+  documentId: z.preprocess(
+    (v) => (v === "" ? null : v),
+    z.string().uuid().nullable().optional()
+  ),
   documentName: z.string().trim().nullable().optional(),
 });
+
+export const updateComplianceSchema = createComplianceSchema.partial();
 
 export const createInspectionSchema = z.object({
   type: z
@@ -209,7 +219,7 @@ export async function listCompliance(
       ...branchWhere,
       ...(filters.propertyId ? { propertyId: filters.propertyId } : {}),
     },
-    include: { property: true, branch: true },
+    include: { property: true, branch: true, contractor: true },
     orderBy: { expiresAt: "asc" },
   });
 
@@ -223,7 +233,10 @@ export async function listCompliance(
     branchName: c.branch.name,
     issuedDate: formatNullableDateOnly(c.issuedAt),
     expiryDate: formatNullableDateOnly(c.expiresAt),
-    provider: c.provider,
+    provider: c.provider || c.contractorName || c.contractor?.companyName || "",
+    epcRating: c.epcRating,
+    contractorId: c.contractorId,
+    contractorName: c.contractorName ?? c.contractor?.companyName ?? (c.provider || null),
     status: unmapComplianceStatus(computeComplianceStatus(c.expiresAt)),
     documentName: c.documentName,
   }));
@@ -256,6 +269,14 @@ export async function createCompliance(
     });
   }
 
+  let resolvedContractorName = input.contractorName ?? null;
+  if (input.contractorId && !resolvedContractorName) {
+    const contractor = await prisma.contractor.findFirst({
+      where: { id: input.contractorId, companyId: ctx.companyId },
+    });
+    resolvedContractorName = contractor?.companyName ?? null;
+  }
+
   const expiresAt = input.expiryDate ? new Date(input.expiryDate) : null;
   const status = computeComplianceStatus(expiresAt);
 
@@ -267,17 +288,21 @@ export async function createCompliance(
         propertyId: property.id,
         unitId: input.unitId ?? null,
         complianceTypeId: compType.id,
+        contractorId: input.contractorId ?? null,
+        contractorName: resolvedContractorName,
         certificateType: input.certificateType,
         certificateNumber: input.certificateNumber,
         issuedAt: input.issuedDate ? new Date(input.issuedDate) : null,
         expiresAt,
-        provider: input.provider,
+        provider: input.provider || resolvedContractorName || "",
         epcRating: input.epcRating ?? null,
         status,
         documentId: input.documentId ?? null,
         documentName: input.documentName ?? null,
+        createdByUserId: ctx.userId,
+        updatedByUserId: ctx.userId,
       },
-      include: { property: true, branch: true },
+      include: { property: true, branch: true, contractor: true },
     });
 
     await recordAuditLog(
@@ -291,6 +316,9 @@ export async function createCompliance(
         afterJson: {
           certificateType: rec.certificateType,
           certificateNumber: rec.certificateNumber,
+          epcRating: rec.epcRating,
+          contractorId: rec.contractorId,
+          contractorName: rec.contractorName,
           expiresAt: input.expiryDate,
         },
         ip: ctx.ip,
@@ -313,9 +341,101 @@ export async function createCompliance(
     branchName: created.branch.name,
     issuedDate: formatNullableDateOnly(created.issuedAt),
     expiryDate: formatNullableDateOnly(created.expiresAt),
-    provider: created.provider,
+    provider: created.provider || created.contractorName || created.contractor?.companyName || "",
+    epcRating: created.epcRating,
+    contractorId: created.contractorId,
+    contractorName:
+      created.contractorName ?? created.contractor?.companyName ?? (created.provider || null),
     status: unmapComplianceStatus(created.status),
     documentName: created.documentName,
+  };
+}
+
+export async function updateCompliance(
+  ctx: AuthContext,
+  id: string,
+  input: z.infer<typeof updateComplianceSchema>,
+  requestId: string
+): Promise<ComplianceItem> {
+  assertPermission(ctx, "compliance:write");
+  const existing = await prisma.complianceRecord.findFirst({
+    where: { id, companyId: ctx.companyId },
+  });
+  if (!existing) throw new NotFoundError("Compliance record");
+  assertBranchAccess(ctx, existing.branchId);
+
+  const expiresAt =
+    input.expiryDate !== undefined
+      ? input.expiryDate
+        ? new Date(input.expiryDate)
+        : null
+      : existing.expiresAt;
+
+  const updated = await withTransaction(async (tx) => {
+    const rec = await tx.complianceRecord.update({
+      where: { id },
+      data: {
+        ...(input.certificateNumber !== undefined
+          ? { certificateNumber: input.certificateNumber }
+          : {}),
+        ...(input.issuedDate !== undefined
+          ? { issuedAt: input.issuedDate ? new Date(input.issuedDate) : null }
+          : {}),
+        ...(input.expiryDate !== undefined ? { expiresAt } : {}),
+        ...(input.epcRating !== undefined ? { epcRating: input.epcRating } : {}),
+        ...(input.contractorId !== undefined ? { contractorId: input.contractorId } : {}),
+        ...(input.contractorName !== undefined
+          ? { contractorName: input.contractorName }
+          : {}),
+        ...(input.provider !== undefined ? { provider: input.provider } : {}),
+        ...(input.documentId !== undefined ? { documentId: input.documentId } : {}),
+        ...(input.documentName !== undefined ? { documentName: input.documentName } : {}),
+        status: computeComplianceStatus(expiresAt),
+        updatedByUserId: ctx.userId,
+      },
+      include: { property: true, branch: true, contractor: true },
+    });
+
+    await recordAuditLog(
+      {
+        companyId: ctx.companyId,
+        branchId: rec.branchId,
+        actorUserId: ctx.userId,
+        action: "compliance.update",
+        entityType: "ComplianceRecord",
+        entityId: id,
+        beforeJson: {
+          epcRating: existing.epcRating,
+          expiresAt: existing.expiresAt,
+          contractorId: existing.contractorId,
+        },
+        afterJson: input,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+        requestId,
+      },
+      tx
+    );
+    return rec;
+  });
+
+  return {
+    id: updated.id,
+    certificateType: updated.certificateType as ComplianceItem["certificateType"],
+    certificateNumber: updated.certificateNumber,
+    propertyId: updated.propertyId,
+    propertyTitle: updated.property.title,
+    branchId: updated.branchId,
+    branchName: updated.branch.name,
+    issuedDate: formatNullableDateOnly(updated.issuedAt),
+    expiryDate: formatNullableDateOnly(updated.expiresAt),
+    provider: updated.provider || updated.contractorName || updated.contractor?.companyName || "",
+    epcRating: updated.epcRating,
+    contractorId: updated.contractorId,
+    contractorName:
+      updated.contractorName ?? updated.contractor?.companyName ?? (updated.provider || null),
+    status: unmapComplianceStatus(updated.status),
+    documentName: updated.documentName,
   };
 }
 

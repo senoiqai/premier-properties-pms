@@ -508,6 +508,144 @@ export const canonicalPropertiesService = {
     createdKey: CanonicalKeyRecord;
     createdDocuments: CanonicalDocumentRecord[];
   }> {
+    const cleanPostcode = input.postcode.trim().toUpperCase();
+    const cleanAddress = input.addressLine1.trim();
+    const cleanUnitLabel = input.unitLabel?.trim() || null;
+    const baseAddressTitle = `${cleanAddress}, ${input.city.trim()} ${cleanPostcode}`;
+    const title = cleanUnitLabel ? `${cleanUnitLabel}, ${baseAddressTitle}` : baseAddressTitle;
+
+    if (!IS_MOCK_MODE) {
+      const apiType =
+        input.propertyCategory === "House" ||
+        input.propertyCategory === "Flat" ||
+        input.propertyCategory === "Studio" ||
+        input.propertyCategory === "Commercial"
+          ? input.propertyCategory
+          : input.propertyCategory === "HMO Room"
+          ? "HMO"
+          : "Flat";
+
+      const persisted = await apiRequest<RentableProperty>("/properties", {
+        method: "POST",
+        body: {
+          title,
+          addressLine1: cleanAddress,
+          city: input.city.trim(),
+          postcode: cleanPostcode,
+          uprn: input.uprn?.trim() || "",
+          type: apiType,
+          classification: input.lettingCategory === "Council" ? "Council" : "Private",
+          bedrooms: input.bedrooms ?? 1,
+          bathrooms: input.bathrooms ?? 1,
+          branchId: input.branchId,
+          area: input.area?.trim() || "",
+          note: input.note?.trim() || "",
+          portfolioStatus: input.portfolioStatus ?? "Active",
+          occupancyStatus:
+            input.portfolioStatus === "Incomplete" ? "Incomplete" : "Available",
+          landlordId: input.landlordId || null,
+          monthlyRentTarget: input.targetRent ?? 0,
+        },
+      });
+
+      const keyTag = `KEY-${persisted.code}-A`;
+      let createdKeyId = `key-${persisted.code.toLowerCase()}`;
+      try {
+        const keyRes = await apiRequest<{ id: string }>("/keys", {
+          method: "POST",
+          body: {
+            keyTag,
+            propertyId: persisted.id,
+            keyType: "Master Set",
+          },
+        });
+        if (keyRes?.id) createdKeyId = keyRes.id;
+      } catch {
+        // Non-fatal if key creation fails
+      }
+
+      const createdKey: CanonicalKeyRecord = {
+        id: createdKeyId,
+        keyTag,
+        branchId: persisted.branchId,
+        branchName: persisted.branchName,
+        keyType: "Master Set",
+        holderName: null,
+        holderRole: null,
+        signedOutAt: null,
+        dueBackAt: null,
+        status: "In Office",
+        notes: `Auto-generated key linked to property code ${persisted.code}.`,
+        scope: "property",
+        scopeConfirmationStatus: "confirmed",
+        propertyId: persisted.id,
+        buildingGroupId: persisted.buildingGroupId ?? null,
+        provenance: "original_mock_entity",
+        sourceDataset: "CANONICAL_DERIVED",
+        originalRecordId: createdKeyId,
+        scopeNote: "Persisted in PostgreSQL.",
+        unresolvedIssues: [],
+        manifestId: `db-key-${createdKeyId}`,
+      };
+
+      const createdDocuments: CanonicalDocumentRecord[] = [];
+      for (let idx = 0; idx < (input.initialDocuments ?? []).length; idx += 1) {
+        const doc = (input.initialDocuments ?? [])[idx];
+        let docId = nextSessionId("doc-new");
+        let previewUrl = doc.previewUrl ?? null;
+
+        if (doc.file) {
+          const uploaded = await uploadToBackendFilesApi(doc.file, {
+            name: doc.name,
+            category: doc.category,
+            propertyId: persisted.id,
+            branchId: persisted.branchId,
+            entityReference: `${persisted.code} — ${persisted.title}`,
+          });
+          if (uploaded?.id) docId = uploaded.id;
+          if (uploaded?.webViewUrl) previewUrl = uploaded.webViewUrl;
+        }
+
+        createdDocuments.push({
+          id: docId,
+          name: doc.name,
+          category: doc.category,
+          documentSlot: doc.documentSlot ?? null,
+          customSectionId: doc.customSectionId ?? null,
+          customSectionName: doc.customSectionName ?? null,
+          entityType: "Property",
+          entityReference: `${persisted.code} — ${persisted.title}`,
+          branchId: persisted.branchId,
+          uploadedBy: "Current User",
+          uploadedAt: new Date().toISOString().slice(0, 10),
+          expiryDate: null,
+          fileSize: doc.fileSize,
+          fileType: doc.fileType,
+          previewUrl,
+          scope: "property",
+          scopeConfirmationStatus: "confirmed",
+          propertyId: persisted.id,
+          buildingGroupId: null,
+          provenance: "original_mock_entity",
+          sourceDataset: "CANONICAL_DERIVED",
+          originalRecordId: docId,
+          scopeNote: "Uploaded to backend Files API.",
+          unresolvedIssues: [],
+          manifestId: `db-doc-${docId}`,
+        });
+      }
+
+      sessionStore = {
+        ...sessionStore,
+        properties: [
+          persisted,
+          ...sessionStore.properties.filter((p) => p.id !== persisted.id),
+        ],
+      };
+      notifySubscribers();
+      return { property: persisted, createdKey, createdDocuments };
+    }
+
     await delay(120);
     const today = new Date().toISOString().slice(0, 10);
     const { code, linkedKeyTag } = generateNextPropertyCode(
@@ -515,11 +653,6 @@ export const canonicalPropertiesService = {
       input.propertyCategory
     );
     const id = nextSessionId("prop-new");
-    const cleanPostcode = input.postcode.trim().toUpperCase();
-    const cleanAddress = input.addressLine1.trim();
-    const cleanUnitLabel = input.unitLabel?.trim() || null;
-    const baseAddressTitle = `${cleanAddress}, ${input.city.trim()} ${cleanPostcode}`;
-    const title = cleanUnitLabel ? `${cleanUnitLabel}, ${baseAddressTitle}` : baseAddressTitle;
 
     const createdProperty: RentableProperty = {
       id,
@@ -677,6 +810,49 @@ export const canonicalPropertiesService = {
     propertyId: string,
     patch: UpdateCanonicalPropertyPatch
   ): Promise<RentableProperty> {
+    if (!IS_MOCK_MODE) {
+      const updatedRemote = await apiRequest<RentableProperty>(`/properties/${propertyId}`, {
+        method: "PATCH",
+        body: {
+          ...(patch.addressLine1 !== undefined ? { addressLine1: patch.addressLine1 } : {}),
+          ...(patch.city !== undefined ? { city: patch.city } : {}),
+          ...(patch.postcode !== undefined ? { postcode: patch.postcode } : {}),
+          ...(patch.uprn !== undefined ? { uprn: patch.uprn ?? "" } : {}),
+          ...(patch.bedrooms !== undefined && patch.bedrooms !== null
+            ? { bedrooms: patch.bedrooms }
+            : {}),
+          ...(patch.bathrooms !== undefined && patch.bathrooms !== null
+            ? { bathrooms: patch.bathrooms }
+            : {}),
+          ...(patch.area !== undefined ? { area: patch.area ?? "" } : {}),
+          ...(patch.targetRent !== undefined && patch.targetRent !== null
+            ? { monthlyRentTarget: patch.targetRent }
+            : {}),
+          ...(patch.note !== undefined ? { note: patch.note ?? "" } : {}),
+          ...(patch.lettingCategory !== undefined && patch.lettingCategory !== null
+            ? { classification: patch.lettingCategory }
+            : {}),
+          ...(patch.portfolioStatus !== undefined
+            ? { portfolioStatus: patch.portfolioStatus }
+            : {}),
+          ...(patch.occupancyStatus !== undefined
+            ? {
+                occupancyStatus:
+                  patch.occupancyStatus === "Occupied" ? "Booked" : patch.occupancyStatus,
+              }
+            : {}),
+        },
+      });
+      sessionStore = {
+        ...sessionStore,
+        properties: sessionStore.properties.map((p) =>
+          p.id === propertyId ? updatedRemote : p
+        ),
+      };
+      notifySubscribers();
+      return updatedRemote;
+    }
+
     await delay(100);
     const today = new Date().toISOString().slice(0, 10);
     let updated: RentableProperty | null = null;
