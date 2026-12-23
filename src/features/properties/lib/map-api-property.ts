@@ -73,6 +73,7 @@ export function mapApiPropertyToRentable(property: Property): RentableProperty {
       uprn: property.uprn || null,
     },
     propertyCategory: mapCategory(property.type),
+    lettingCategory: property.lettingCategory ?? null,
     branchId: property.branchId,
     branchName: property.branchName,
     portfolioStatus: property.portfolioStatus,

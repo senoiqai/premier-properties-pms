@@ -336,8 +336,8 @@ export function MaintenanceJobsView() {
 
   const selectedPropertyForInspections = useMemo(() => {
     if (propertyFilter === "All") return null;
-    return MAINTENANCE_PROPERTIES.find((p) => p.propertyId === propertyFilter) ?? null;
-  }, [propertyFilter]);
+    return properties.find((p) => p.propertyId === propertyFilter) ?? null;
+  }, [properties, propertyFilter]);
 
   const inspectionsTabHref = useMemo(() => {
     if (!selectedPropertyForInspections) return "/maintenance/inspections";

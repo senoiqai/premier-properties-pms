@@ -14,11 +14,22 @@ export function isPrivilegedMfaRole(role: string): boolean {
   return PRIVILEGED_MFA_ROLES.has(role as UserRole);
 }
 
+export function isMfaExemptEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const exempt = (process.env.MFA_EXEMPT_EMAILS ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  return exempt.includes(email.trim().toLowerCase());
+}
+
 export function mfaChallengeRequired(input: {
   role: string;
+  email?: string | null;
   twoFactorEnabled: boolean;
   mfaVerified: boolean;
 }): boolean {
+  if (isMfaExemptEmail(input.email)) return false;
   if (input.mfaVerified) return false;
   if (input.twoFactorEnabled) return true;
   return isPrivilegedMfaRole(input.role);
@@ -26,7 +37,9 @@ export function mfaChallengeRequired(input: {
 
 export function mfaSetupRequired(input: {
   role: string;
+  email?: string | null;
   twoFactorEnabled: boolean;
 }): boolean {
+  if (isMfaExemptEmail(input.email)) return false;
   return isPrivilegedMfaRole(input.role) && !input.twoFactorEnabled;
 }

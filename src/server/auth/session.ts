@@ -188,6 +188,7 @@ export async function requireAuth(
     !options.allowUnverifiedMfa &&
     mfaChallengeRequired({
       role: ctx.role,
+      email: ctx.email,
       twoFactorEnabled: ctx.twoFactorEnabled,
       mfaVerified: ctx.mfaVerified,
     })

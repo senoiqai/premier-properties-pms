@@ -14,11 +14,13 @@ export const GET = withApiHandler(async (request) => {
     twoFactorEnabled: ctx.twoFactorEnabled,
     mfaRequired: mfaChallengeRequired({
       role: ctx.role,
+      email: ctx.email,
       twoFactorEnabled: ctx.twoFactorEnabled,
       mfaVerified: ctx.mfaVerified,
     }),
     mfaSetupRequired: mfaSetupRequired({
       role: ctx.role,
+      email: ctx.email,
       twoFactorEnabled: ctx.twoFactorEnabled,
     }),
   });

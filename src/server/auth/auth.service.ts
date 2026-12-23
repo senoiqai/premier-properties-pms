@@ -12,6 +12,7 @@ import {
   LOGIN_FAILURE_WINDOW_MS,
   MFA_FAILURE_LIMIT,
   MFA_FAILURE_WINDOW_MS,
+  isMfaExemptEmail,
   isPrivilegedMfaRole,
   mfaSetupRequired,
 } from "@/server/auth/mfa";
@@ -90,7 +91,9 @@ export async function signInWithPassword(input: {
   });
   const roleCode = userRole?.role.code ?? "property_officer";
 
-  let mfaVerified = !user.twoFactorEnabled && !isPrivilegedMfaRole(roleCode);
+  let mfaVerified =
+    isMfaExemptEmail(user.email) ||
+    (!user.twoFactorEnabled && !isPrivilegedMfaRole(roleCode));
   if (user.twoFactorEnabled && input.totpCode) {
     const mfaKey = `mfa-fail:${user.id}`;
     assertNotRateLimited(mfaKey, MFA_FAILURE_LIMIT);
@@ -166,6 +169,7 @@ export async function signInWithPassword(input: {
     mfaRequired: user.twoFactorEnabled && !mfaVerified,
     mfaSetupRequired: mfaSetupRequired({
       role: roleCode,
+      email: user.email,
       twoFactorEnabled: user.twoFactorEnabled,
     }),
     user: toAuthUserDto(ctx),

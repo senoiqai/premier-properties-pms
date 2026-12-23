@@ -61,6 +61,7 @@ const USER_IDS = {
   finance: "30000000-0000-4000-8000-000000000005",
   maintenance: "30000000-0000-4000-8000-000000000006",
   hr: "30000000-0000-4000-8000-000000000007",
+  admin: "30000000-0000-4000-8000-000000000008",
 };
 
 async function main() {
@@ -310,6 +311,21 @@ async function main() {
       roleCode: "hr",
       branchIds: [BRANCH_IDS.east, BRANCH_IDS.north, BRANCH_IDS.essex],
       primaryBranchId: BRANCH_IDS.east,
+    },
+    {
+      id: USER_IDS.admin,
+      employeeCode: "EMP-100",
+      email: "admin@premierproperties.co.uk",
+      firstName: "Admin",
+      lastName: "User",
+      fullName: "Admin User",
+      phone: "07700 900100",
+      department: "Executive",
+      jobTitle: "System Admin",
+      avatarInitials: "AU",
+      roleCode: "director",
+      branchIds: [BRANCH_IDS.east, BRANCH_IDS.north, BRANCH_IDS.essex],
+      primaryBranchId: null as string | null,
     },
   ];
 

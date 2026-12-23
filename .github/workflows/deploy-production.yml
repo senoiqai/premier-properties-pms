@@ -1,26 +1,28 @@
 name: Deploy Production
 
 on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy-production:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    environment: production
     steps:
-      - uses: actions/checkout@v4
-      - name: Deploy via SSH to DigitalOcean Production Droplet
+      - name: Deploy on the droplet
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.PROD_HOST }}
           username: ${{ secrets.PROD_USER }}
           key: ${{ secrets.PROD_SSH_KEY }}
+          command_timeout: 30m
+          script_stop: true
           script: |
-            cd /opt/premier-properties-pms
-            git fetch --tags
-            git checkout ${{ github.ref_name }}
-            docker compose -f docker/docker-compose.yml up -d --build
-            docker compose -f docker/docker-compose.yml exec -T app npx prisma migrate deploy
+            /usr/local/sbin/premier-properties-deploy

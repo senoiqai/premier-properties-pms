@@ -52,11 +52,14 @@ import type {
   MigrationManifest,
   MigrationManifestEntry,
   MigrationSourceDataset,
+  CustomPropertyDocumentSection,
   PropertyCategory,
   PropertyDocumentSlot,
   PropertyImage,
+  PropertyLettingCategory,
   PropertyPaymentSummary,
   PropertyPortfolioTabStatus,
+  PropertyRentRateUnit,
   PropertyRentTermsMetadata,
   RentableOccupancyStatus,
   RentableProperty,
@@ -239,6 +242,8 @@ export interface InitialDocumentAttachmentInput {
   name: string;
   category: DocumentFile["category"];
   documentSlot?: PropertyDocumentSlot | null;
+  customSectionId?: string | null;
+  customSectionName?: string | null;
   fileSize: string;
   fileType: DocumentFile["fileType"];
   previewUrl?: string | null;
@@ -252,6 +257,7 @@ export interface CreateCanonicalPropertyInput {
   postcode: string;
   uprn?: string | null;
   propertyCategory: PropertyCategory;
+  lettingCategory?: PropertyLettingCategory;
   branchId: string;
   branchName: string;
   buildingGroupId?: string | null;
@@ -261,11 +267,14 @@ export interface CreateCanonicalPropertyInput {
   bathrooms?: number | null;
   area?: string | null;
   targetRent?: number | null;
+  rentRateUnit?: PropertyRentRateUnit;
+  rentStartDate?: string | null;
   landlordId?: string | null;
   landlordName?: string | null;
   note?: string | null;
   portfolioStatus?: PropertyPortfolioTabStatus;
   occupancyStatus?: RentableOccupancyStatus;
+  customDocumentSections?: CustomPropertyDocumentSection[];
   initialDocuments?: InitialDocumentAttachmentInput[];
 }
 
@@ -281,16 +290,22 @@ export interface UpdateCanonicalPropertyPatch {
   bathrooms?: number | null;
   area?: string | null;
   targetRent?: number | null;
+  rentRateUnit?: PropertyRentRateUnit;
+  rentStartDate?: string | null;
   note?: string | null;
+  lettingCategory?: PropertyLettingCategory | null;
   portfolioStatus?: PropertyPortfolioTabStatus;
   occupancyStatus?: RentableOccupancyStatus;
   images?: PropertyImage[];
+  customDocumentSections?: CustomPropertyDocumentSection[];
 }
 
 export interface AddCanonicalDocumentInput {
   name: string;
   category: DocumentFile["category"];
   documentSlot?: PropertyDocumentSlot | null;
+  customSectionId?: string | null;
+  customSectionName?: string | null;
   fileSize: string;
   fileType: DocumentFile["fileType"];
   uploadedBy?: string;
@@ -599,6 +614,7 @@ export const canonicalPropertiesService = {
           postcode: input.postcode,
           uprn: input.uprn ?? "",
           type,
+          classification: input.lettingCategory === "Council" ? "Council" : "Private",
           bedrooms: input.bedrooms ?? 1,
           bathrooms: input.bathrooms ?? 1,
           branchId: input.branchId,
@@ -610,7 +626,15 @@ export const canonicalPropertiesService = {
           monthlyRentTarget: input.targetRent ?? 0,
         },
       });
-      const createdMapped = mapApiPropertyToRentable(created);
+      const createdMapped = {
+        ...mapApiPropertyToRentable(created),
+        lettingCategory: input.lettingCategory ?? created.lettingCategory ?? null,
+        rentRateUnit: input.rentRateUnit ?? "day",
+        rentStartDate: input.rentStartDate ?? null,
+        customDocumentSections: input.customDocumentSections
+          ? input.customDocumentSections.map((s) => ({ id: s.id, name: s.name.trim() }))
+          : [],
+      };
       liveBuildingGroups = deriveBuildingGroupsFromProperties([
         createdMapped,
         ...liveProperties.filter((p) => p.id !== createdMapped.id),
@@ -645,8 +669,14 @@ export const canonicalPropertiesService = {
               fileSize: doc.fileSize,
               fileType: doc.fileType,
               webViewUrl: uploaded.webViewUrl ?? `/api/v1/files/${uploaded.id}/download`,
-            })
+            }),
           );
+          createdDocuments[createdDocuments.length - 1] = {
+            ...createdDocuments[createdDocuments.length - 1],
+            documentSlot: doc.documentSlot ?? null,
+            customSectionId: doc.customSectionId ?? null,
+            customSectionName: doc.customSectionName ?? null,
+          };
         }
       }
       liveDocuments = [...createdDocuments, ...liveDocuments];
@@ -704,6 +734,7 @@ export const canonicalPropertiesService = {
         uprn: input.uprn?.trim() || null,
       },
       propertyCategory: input.propertyCategory,
+      lettingCategory: input.lettingCategory ?? null,
       branchId: input.branchId,
       branchName: input.branchName,
       portfolioStatus: input.portfolioStatus ?? "Active",
@@ -840,22 +871,37 @@ export const canonicalPropertiesService = {
     patch: UpdateCanonicalPropertyPatch
   ): Promise<RentableProperty> {
     if (!IS_MOCK_MODE) {
-      const updated = await propertiesService.update(propertyId, {
-        addressLine1: patch.addressLine1,
-        city: patch.city,
-        postcode: patch.postcode,
-        uprn: patch.uprn ?? undefined,
-        bedrooms: patch.bedrooms ?? undefined,
-        bathrooms: patch.bathrooms ?? undefined,
-        area: patch.area ?? undefined,
-        note: patch.note ?? undefined,
-        monthlyRentTarget: patch.targetRent ?? undefined,
-        portfolioStatus: patch.portfolioStatus,
-        occupancyStatus: patch.occupancyStatus
-          ? mapApiOccupancyToBackend(patch.occupancyStatus)
-          : undefined,
+      const updated = await apiRequest<Property>(`/properties/${propertyId}`, {
+        method: "PATCH",
+        body: {
+          addressLine1: patch.addressLine1,
+          city: patch.city,
+          postcode: patch.postcode,
+          uprn: patch.uprn ?? undefined,
+          bedrooms: patch.bedrooms ?? undefined,
+          bathrooms: patch.bathrooms ?? undefined,
+          area: patch.area ?? undefined,
+          note: patch.note ?? undefined,
+          monthlyRentTarget: patch.targetRent ?? undefined,
+          portfolioStatus: patch.portfolioStatus,
+          occupancyStatus: patch.occupancyStatus
+            ? mapApiOccupancyToBackend(patch.occupancyStatus)
+            : undefined,
+          classification: patch.lettingCategory ?? undefined,
+        },
       });
-      const mapped = mapApiPropertyToRentable(updated);
+      const mapped = {
+        ...mapApiPropertyToRentable(updated),
+        lettingCategory:
+          patch.lettingCategory !== undefined
+            ? patch.lettingCategory
+            : updated.lettingCategory ?? null,
+        rentRateUnit: patch.rentRateUnit,
+        rentStartDate: patch.rentStartDate,
+        customDocumentSections: patch.customDocumentSections
+          ? patch.customDocumentSections.map((s) => ({ id: s.id, name: s.name.trim() }))
+          : undefined,
+      };
       liveBuildingGroups = deriveBuildingGroupsFromProperties(
         liveProperties.map((p) => (p.id === mapped.id ? mapped : p))
       );
@@ -899,6 +945,14 @@ export const canonicalPropertiesService = {
         bathrooms: patch.bathrooms !== undefined ? patch.bathrooms : p.bathrooms,
         area: patch.area !== undefined ? patch.area : p.area,
         targetRent: patch.targetRent !== undefined ? patch.targetRent : p.targetRent,
+        rentRateUnit: patch.rentRateUnit !== undefined ? patch.rentRateUnit : p.rentRateUnit,
+        rentStartDate: patch.rentStartDate !== undefined ? patch.rentStartDate : p.rentStartDate,
+        lettingCategory:
+          patch.lettingCategory !== undefined ? patch.lettingCategory : p.lettingCategory,
+        customDocumentSections:
+          patch.customDocumentSections !== undefined
+            ? patch.customDocumentSections.map((s) => ({ id: s.id, name: s.name.trim() }))
+            : p.customDocumentSections,
         note: patch.note !== undefined ? patch.note : p.note,
         portfolioStatus: patch.portfolioStatus ?? p.portfolioStatus,
         occupancyStatus: patch.occupancyStatus ?? p.occupancyStatus,
@@ -945,6 +999,8 @@ export const canonicalPropertiesService = {
       name: input.name,
       category: input.category,
       documentSlot: input.documentSlot ?? null,
+      customSectionId: input.customSectionId ?? null,
+      customSectionName: input.customSectionName ?? null,
       entityType: "Property",
       entityReference: `${prop.code} — ${prop.title}`,
       branchId: prop.branchId,
@@ -1009,6 +1065,46 @@ export const canonicalPropertiesService = {
         }
       }
       if (!IS_MOCK_MODE) {
+        liveDocuments = liveDocuments.filter((d) => !existingIds.has(d.id));
+        applyLiveStoreOverlay();
+      } else {
+        sessionStore = {
+          ...sessionStore,
+          documents: sessionStore.documents.filter((d) => !existingIds.has(d.id)),
+        };
+      }
+      notifySubscribers();
+    }
+
+    return created;
+  },
+
+  async upsertPropertyCustomSectionDocument(
+    propertyId: string,
+    sectionId: string,
+    sectionName: string,
+    input: AddCanonicalDocumentInput
+  ): Promise<CanonicalDocumentRecord> {
+    const existingForSection = sessionStore.documents.filter(
+      (d) =>
+        d.propertyId === propertyId &&
+        d.scope === "property" &&
+        d.provenance !== "helper_generated_demo" &&
+        d.customSectionId === sectionId
+    );
+
+    const created = await this.addPropertyDocument(propertyId, {
+      ...input,
+      customSectionId: sectionId,
+      customSectionName: sectionName.trim(),
+    });
+
+    if (existingForSection.length > 0) {
+      const existingIds = new Set(existingForSection.map((d) => d.id));
+      if (!IS_MOCK_MODE) {
+        for (const oldDoc of existingForSection) {
+          await deleteFromBackendFilesApi(oldDoc.id).catch(() => {});
+        }
         liveDocuments = liveDocuments.filter((d) => !existingIds.has(d.id));
         applyLiveStoreOverlay();
       } else {

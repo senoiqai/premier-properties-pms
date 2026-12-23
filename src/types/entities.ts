@@ -112,6 +112,7 @@ export interface Property {
   postcode: string;
   uprn: string;
   type: PropertyType;
+  lettingCategory?: "Council" | "Private" | null;
   bedrooms: number;
   bathrooms: number;
   branchId: string;
