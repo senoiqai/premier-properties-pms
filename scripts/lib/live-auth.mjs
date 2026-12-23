@@ -1,8 +1,60 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { PrismaClient } from "@prisma/client";
 
 const CACHE_PATH = path.join(process.cwd(), "scripts", ".2fa-secrets.json");
+
+function loadLocalEnv() {
+  const envPath = path.join(process.cwd(), ".env");
+  if (!fs.existsSync(envPath)) return;
+  for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    if (!line || line.startsWith("#") || !line.includes("=")) continue;
+    const idx = line.indexOf("=");
+    const key = line.slice(0, idx).trim();
+    const value = line.slice(idx + 1);
+    if (!(key in process.env)) process.env[key] = value;
+  }
+}
+
+function decryptSensitive(ciphertext) {
+  const [ivB64, tagB64, dataB64] = ciphertext.split(".");
+  if (!ivB64 || !tagB64 || !dataB64) {
+    throw new Error("Invalid encrypted payload format");
+  }
+  const raw =
+    process.env.DATA_ENCRYPTION_KEY ||
+    process.env.AUTH_SECRET ||
+    "dev-only-insecure-fallback-key-change-me";
+  const key = crypto.createHash("sha256").update(raw).digest();
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    key,
+    Buffer.from(ivB64, "base64url")
+  );
+  decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
+  return Buffer.concat([
+    decipher.update(Buffer.from(dataB64, "base64url")),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+export async function readUserTotpSecret(email) {
+  loadLocalEnv();
+  const prisma = new PrismaClient();
+  try {
+    const user = await prisma.user.findUnique({
+      where: { email: email.trim().toLowerCase() },
+      select: { twoFactorSecretEnc: true },
+    });
+    if (!user?.twoFactorSecretEnc) {
+      throw new Error(`No authenticator secret is stored for ${email}`);
+    }
+    return decryptSensitive(user.twoFactorSecretEnc);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
 
 function decodeBase32(secret) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -81,7 +133,14 @@ export async function signInLive({
     if (!setup.res.ok) {
       throw new Error(`2FA setup failed: ${setup.res.status} ${JSON.stringify(setup.json)}`);
     }
-    const secret = setup.json?.data?.secret ?? setup.json?.secret;
+    const setupData = setup.json?.data ?? setup.json;
+    if (setupData?.secret || setupData?.otpauthUri) {
+      throw new Error("2FA setup response must not include the authenticator secret");
+    }
+    if (!setupData?.qrCodeDataUrl) {
+      throw new Error("2FA setup did not return a QR code");
+    }
+    const secret = await readUserTotpSecret(email);
     cache[email] = secret;
     writeCache(cache);
     const confirm = await request("/auth/2fa?action=confirm", {

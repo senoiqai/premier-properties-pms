@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { generateTotpCode, getSetCookie, signInLive } from "./lib/live-auth.mjs";
+import { generateTotpCode, getSetCookie, readUserTotpSecret, signInLive } from "./lib/live-auth.mjs";
 
 const BASE = process.env.APP_BASE_URL ?? "http://localhost:3000";
 const API = `${BASE}/api/v1`;
@@ -345,7 +345,10 @@ async function main() {
   assert(financeApp.res.status === 401, `Finance without 2FA should be blocked, got ${financeApp.res.status}`);
   const setup = await request("/auth/2fa", { cookie: financePending.cookie });
   assert(setup.res.ok, `Finance 2FA setup failed: ${JSON.stringify(setup.json)}`);
-  const secret = setup.json?.data?.secret ?? setup.json?.secret;
+  const setupData = setup.json?.data ?? setup.json;
+  assert(!setupData?.secret && !setupData?.otpauthUri, "2FA setup leaked the authenticator secret");
+  assert(Boolean(setupData?.qrCodeDataUrl), "2FA setup did not return a QR code");
+  const secret = await readUserTotpSecret(lockoutEmail);
   const confirm = await request("/auth/2fa?action=confirm", {
     method: "POST",
     cookie: financePending.cookie,

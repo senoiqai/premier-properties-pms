@@ -83,6 +83,16 @@ describe("Crypto, Passwords, Encryption & 2FA TOTP", () => {
       "otpauth://totp/"
     );
   });
+
+  it("builds a QR data URL without exposing the raw authenticator secret in the image payload text", async () => {
+    const { buildTotpQrCodeDataUrl } = await import("@/server/auth/totp-qr");
+    const secret = generateTotpSecret();
+    const qr = await buildTotpQrCodeDataUrl(
+      buildTotpOtpAuthUri("eleanor@premierproperties.co.uk", secret)
+    );
+    expect(qr.startsWith("data:image/png;base64,")).toBe(true);
+    expect(qr).not.toContain(secret);
+  });
 });
 
 describe("RBAC, Branch Scoping & Document Confidentiality", () => {

@@ -37,6 +37,7 @@ import {
   SESSION_TTL_MS,
   type AuthContext,
 } from "./session";
+import { buildTotpQrCodeDataUrl } from "./totp-qr";
 import type { AuthUser } from "@/types/entities";
 
 export function toAuthUserDto(ctx: AuthContext): AuthUser {
@@ -205,26 +206,51 @@ export async function signOutSession(
   }
 }
 
-export async function initiateTwoFactorSetup(ctx: AuthContext) {
-  const existing = await prisma.user.findUnique({ where: { id: ctx.userId } });
-  if (existing?.twoFactorEnabled) {
+async function resolvePendingTotpSecret(userId: string): Promise<string> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { twoFactorEnabled: true, twoFactorSecretEnc: true },
+  });
+
+  if (!user) {
+    throw new UnauthorizedError("Authentication is required");
+  }
+  if (user.twoFactorEnabled) {
     throw new BusinessRuleError("Two-factor authentication is already enabled");
   }
+  if (user.twoFactorSecretEnc) {
+    return decryptSensitive(user.twoFactorSecretEnc);
+  }
 
-  const secret = generateTotpSecret();
-  const encrypted = encryptSensitive(secret);
-
-  await prisma.user.update({
-    where: { id: ctx.userId },
+  const generated = generateTotpSecret();
+  await prisma.user.updateMany({
+    where: {
+      id: userId,
+      twoFactorEnabled: false,
+      twoFactorSecretEnc: null,
+    },
     data: {
-      twoFactorSecretEnc: encrypted,
+      twoFactorSecretEnc: encryptSensitive(generated),
     },
   });
 
-  return {
-    secret,
-    otpauthUri: buildTotpOtpAuthUri(ctx.email, secret),
-  };
+  const stored = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { twoFactorEnabled: true, twoFactorSecretEnc: true },
+  });
+  if (!stored || stored.twoFactorEnabled || !stored.twoFactorSecretEnc) {
+    throw new BusinessRuleError("Unable to start authenticator setup");
+  }
+  return decryptSensitive(stored.twoFactorSecretEnc);
+}
+
+export async function initiateTwoFactorSetup(ctx: AuthContext) {
+  const secret = await resolvePendingTotpSecret(ctx.userId);
+  const qrCodeDataUrl = await buildTotpQrCodeDataUrl(
+    buildTotpOtpAuthUri(ctx.email, secret)
+  );
+
+  return { qrCodeDataUrl };
 }
 
 export async function confirmTwoFactorSetup(
@@ -233,6 +259,9 @@ export async function confirmTwoFactorSetup(
   requestId: string
 ) {
   const user = await prisma.user.findUnique({ where: { id: ctx.userId } });
+  if (user?.twoFactorEnabled) {
+    throw new BusinessRuleError("Two-factor authentication is already enabled");
+  }
   if (!user?.twoFactorSecretEnc) {
     throw new BusinessRuleError("2FA setup has not been initiated");
   }

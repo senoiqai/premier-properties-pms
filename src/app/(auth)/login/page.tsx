@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -31,25 +32,33 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signIn, completeMfa, isMockAuth, mfaRequired, mfaSetupRequired } = useAuth();
+  const {
+    signIn,
+    completeMfa,
+    isMockAuth,
+    isAuthenticated,
+    isLoading,
+    mfaRequired,
+    mfaSetupRequired,
+  } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [totpCode, setTotpCode] = useState("");
-  const [setupSecret, setSetupSecret] = useState<string | null>(null);
-  const [setupUri, setSetupUri] = useState<string | null>(null);
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
+  const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
   const [mfaSubmitting, setMfaSubmitting] = useState(false);
-  const showMfaStep = !isMockAuth && (mfaRequired || mfaSetupRequired || Boolean(setupSecret));
+  const showMfaStep = !isMockAuth && (mfaRequired || mfaSetupRequired);
+  const showBackupCodes = Boolean(backupCodes?.length);
 
   useEffect(() => {
-    if (isMockAuth || !mfaSetupRequired || setupSecret) return;
+    if (isMockAuth || !mfaSetupRequired || qrCodeDataUrl || showBackupCodes) return;
     let active = true;
-    apiRequest<{ secret: string; otpauthUri: string }>("/auth/2fa")
+    apiRequest<{ qrCodeDataUrl: string }>("/auth/2fa")
       .then((setup) => {
         if (!active) return;
-        setSetupSecret(setup.secret);
-        setSetupUri(setup.otpauthUri);
+        setQrCodeDataUrl(setup.qrCodeDataUrl);
       })
       .catch((err) => {
         if (active) {
@@ -59,7 +68,22 @@ export default function LoginPage() {
     return () => {
       active = false;
     };
-  }, [isMockAuth, mfaSetupRequired, setupSecret]);
+  }, [isMockAuth, mfaSetupRequired, qrCodeDataUrl, showBackupCodes]);
+
+  useEffect(() => {
+    if (isMockAuth || isLoading || showBackupCodes) return;
+    if (isAuthenticated && !mfaRequired && !mfaSetupRequired) {
+      router.replace("/dashboard");
+    }
+  }, [
+    isMockAuth,
+    isLoading,
+    isAuthenticated,
+    mfaRequired,
+    mfaSetupRequired,
+    showBackupCodes,
+    router,
+  ]);
 
   const {
     register,
@@ -78,11 +102,6 @@ export default function LoginPage() {
     try {
       const result = await signIn(values.email, values.password);
       if (!isMockAuth && (result.mfaRequired || result.mfaSetupRequired)) {
-        if (result.mfaSetupRequired) {
-          const setup = await apiRequest<{ secret: string; otpauthUri: string }>("/auth/2fa");
-          setSetupSecret(setup.secret);
-          setSetupUri(setup.otpauthUri);
-        }
         return;
       }
       toast.success(
@@ -101,17 +120,29 @@ export default function LoginPage() {
     setAuthError(null);
     setMfaSubmitting(true);
     try {
-      if (mfaSetupRequired || setupSecret) {
-        await apiRequest("/auth/2fa?action=confirm", {
-          method: "POST",
-          body: { code: totpCode },
-        });
-      } else {
-        await apiRequest("/auth/2fa?action=verify", {
-          method: "POST",
-          body: { code: totpCode },
-        });
+      if (mfaSetupRequired) {
+        const confirmed = await apiRequest<{ enabled: boolean; backupCodes: string[] }>(
+          "/auth/2fa?action=confirm",
+          {
+            method: "POST",
+            body: { code: totpCode },
+          }
+        );
+        const codes = confirmed.backupCodes ?? [];
+        setQrCodeDataUrl(null);
+        if (codes.length === 0) {
+          await completeMfa();
+          toast.success("Signed in to Premier Properties");
+          router.push("/dashboard");
+          return;
+        }
+        setBackupCodes(codes);
+        return;
       }
+      await apiRequest("/auth/2fa?action=verify", {
+        method: "POST",
+        body: { code: totpCode },
+      });
       await completeMfa();
       toast.success("Signed in to Premier Properties");
       router.push("/dashboard");
@@ -147,8 +178,8 @@ export default function LoginPage() {
           <p className="mt-1.5 text-sm text-[#8A8F98]">Sign in to your account</p>
         </div>
 
-        {showMfaStep ? (
-          <form onSubmit={onSubmitMfa} className="mt-7 space-y-4" noValidate>
+        {showBackupCodes ? (
+          <div className="mt-7 space-y-4">
             {authError && (
               <div
                 role="alert"
@@ -158,15 +189,64 @@ export default function LoginPage() {
               </div>
             )}
             <p className="text-sm text-[#4B5563]">
-              {setupSecret
-                ? "Add this account to your authenticator app, then enter the 6-digit code."
+              Save these backup codes in a safe place. Each code can be used once if you lose your authenticator app.
+            </p>
+            <ul className="grid grid-cols-2 gap-2 rounded-lg bg-[#FAF7F2] px-3 py-3 font-mono text-sm text-[#0B1F3B]">
+              {backupCodes?.map((code) => (
+                <li key={code}>{code}</li>
+              ))}
+            </ul>
+            <Button
+              type="button"
+              onClick={async () => {
+                setMfaSubmitting(true);
+                try {
+                  await completeMfa();
+                  toast.success("Signed in to Premier Properties");
+                  router.push("/dashboard");
+                } catch (err) {
+                  setAuthError(err instanceof Error ? err.message : "Unable to finish sign in.");
+                } finally {
+                  setMfaSubmitting(false);
+                }
+              }}
+              disabled={mfaSubmitting}
+              className="h-12 w-full rounded-lg bg-[#0B1F3B] text-base font-semibold text-white hover:bg-[#132F57]"
+            >
+              {mfaSubmitting ? "Continuing..." : "I have saved these codes"}
+            </Button>
+          </div>
+        ) : showMfaStep ? (
+          <form method="post" onSubmit={onSubmitMfa} className="mt-7 space-y-4" noValidate>
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+              >
+                {authError}
+              </div>
+            )}
+            <p className="text-sm text-[#4B5563]">
+              {mfaSetupRequired
+                ? "Scan this QR code with your authenticator app, then enter the 6-digit code."
                 : "Enter the 6-digit code from your authenticator app."}
             </p>
-            {setupSecret && (
-              <div className="rounded-lg bg-[#FAF7F2] px-3 py-2 text-xs text-[#0B1F3B]">
-                <p className="font-medium">Authenticator secret</p>
-                <p className="mt-1 break-all font-mono">{setupSecret}</p>
-                {setupUri && <p className="mt-2 break-all text-[#6B7280]">{setupUri}</p>}
+            {mfaSetupRequired && (
+              <div className="flex justify-center rounded-lg bg-[#FAF7F2] px-3 py-4">
+                {qrCodeDataUrl ? (
+                  <Image
+                    src={qrCodeDataUrl}
+                    alt="Authenticator QR code"
+                    width={240}
+                    height={240}
+                    unoptimized
+                    className="h-[240px] w-[240px]"
+                  />
+                ) : (
+                  <p className="text-sm text-[#6B7280]">
+                    {authError ? "QR code is unavailable. Refresh and try again." : "Preparing QR code..."}
+                  </p>
+                )}
               </div>
             )}
             <div className="space-y-1.5">
@@ -184,14 +264,14 @@ export default function LoginPage() {
             </div>
             <Button
               type="submit"
-              disabled={mfaSubmitting}
+              disabled={mfaSubmitting || (mfaSetupRequired && !qrCodeDataUrl)}
               className="h-12 w-full rounded-lg bg-[#0B1F3B] text-base font-semibold text-white hover:bg-[#132F57]"
             >
               {mfaSubmitting ? "Verifying..." : "Verify and continue"}
             </Button>
           </form>
         ) : (
-        <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-4" noValidate>
+        <form method="post" onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-4" noValidate>
           {authError && (
             <div
               role="alert"
@@ -318,7 +398,7 @@ export default function LoginPage() {
               Enter your Premier Properties work email and we will send password recovery instructions.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleForgotSubmit} className="space-y-4">
+          <form method="post" onSubmit={handleForgotSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="reset-email">Work Email</Label>
               <Input
