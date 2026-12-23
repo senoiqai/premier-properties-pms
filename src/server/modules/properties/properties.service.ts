@@ -100,6 +100,16 @@ export const createPropertySchema = z.object({
 export const updatePropertySchema = createPropertySchema.partial().extend({
   hasRepair: z.boolean().optional(),
   hasComplaint: z.boolean().optional(),
+  images: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        url: z.string().min(1),
+        caption: z.string().default(""),
+        uploadedAt: z.string().optional(),
+      })
+    )
+    .optional(),
 });
 
 // ============================================================================
@@ -178,7 +188,14 @@ type PropertyWithRelations = Prisma.PropertyGetPayload<{
   };
 }>;
 
-export function mapPropertyDto(p: PropertyWithRelations): Property {
+export function mapPropertyDto(p: PropertyWithRelations) {
+  const mappedType = fromPrismaPropertyType(p.type);
+  const mappedOccupancy = fromPrismaOccupancyStatus(p.occupancyStatus);
+  const mappedPortfolio = fromPrismaPortfolioStatus(p.portfolioStatus);
+  const targetRent = toNumber(p.monthlyRentTarget);
+  const lettingCategory =
+    p.classification === PropertyClassification.COUNCIL ? "Council" : "Private";
+
   return {
     id: p.id,
     code: p.code,
@@ -188,15 +205,28 @@ export function mapPropertyDto(p: PropertyWithRelations): Property {
     city: p.city,
     postcode: p.postcode,
     uprn: p.uprn ?? "",
-    type: fromPrismaPropertyType(p.type),
+    // Nested RentableProperty shape for canonical-properties-service & property-portfolio-view
+    address: {
+      unitLabel: null,
+      buildingName: null,
+      addressLine1: p.addressLine1,
+      addressLine2: p.addressLine2 ?? null,
+      city: p.city,
+      postcode: p.postcode,
+      uprn: p.uprn ?? null,
+    },
+    type: mappedType,
+    propertyCategory: mappedType,
+    lettingCategory,
     bedrooms: p.bedrooms,
     bathrooms: p.bathrooms,
     branchId: p.branchId,
     branchName: p.branch.name,
     area: p.area || p.localAuthorityBorough || "",
     note: p.note,
-    portfolioStatus: fromPrismaPortfolioStatus(p.portfolioStatus),
-    occupancyStatus: fromPrismaOccupancyStatus(p.occupancyStatus),
+    portfolioStatus: mappedPortfolio,
+    occupancyStatus:
+      mappedOccupancy === "Booked" ? ("Occupied" as const) : mappedOccupancy,
     unitCount: p._count.units,
     openMaintenanceCount: p._count.maintenanceJobs,
     activeTenantName: p.tenants[0]?.fullName ?? null,
@@ -207,14 +237,32 @@ export function mapPropertyDto(p: PropertyWithRelations): Property {
     documentTypes: Array.from(
       new Set(p.complianceRecords.map((c) => c.certificateType))
     ),
-    monthlyRentTarget: toNumber(p.monthlyRentTarget),
-    heroImage: p.heroImage || p.images[0]?.url || "",
+    monthlyRentTarget: targetRent,
+    targetRent,
+    rentRateUnit:
+      p.classification === PropertyClassification.COUNCIL
+        ? ("night" as const)
+        : ("day" as const),
+    heroImage: p.heroImage || p.images[0]?.url || "/images/property-exterior.svg",
     images: p.images.map((img) => ({
       id: img.id,
       url: img.url,
       caption: img.caption,
       uploadedAt: formatDateOnly(img.uploadedAt),
     })),
+    reviewStatus: "verified" as const,
+    unresolvedIssues: [] as string[],
+    provenance: "original_mock_entity" as const,
+    customDocumentSections: [] as { id: string; name: string }[],
+    legacyRefs: {
+      sourceDataset: "CANONICAL_DERIVED" as const,
+      originalRecordId: p.id,
+      legacyPropertyId: p.propertyIdNumber ?? null,
+      legacyPropertyIdNumber: p.propertyIdNumber ?? null,
+      legacyUnitId: null,
+      legacyUnitCode: null,
+      manifestId: `db-${p.id}`,
+    },
     createdAt: formatDateOnly(p.createdAt),
     updatedAt: formatDateOnly(p.updatedAt),
   };
@@ -252,7 +300,7 @@ export async function listProperties(
     postcode?: string;
     search?: string;
   } = {}
-): Promise<Property[]> {
+): Promise<ReturnType<typeof mapPropertyDto>[]> {
   assertPermission(ctx, "properties:view");
   const branchWhere = buildBranchWhereFilter(ctx, filters.branchId);
 
@@ -294,7 +342,7 @@ export async function listProperties(
 export async function getPropertyById(
   ctx: AuthContext,
   id: string
-): Promise<Property> {
+): Promise<ReturnType<typeof mapPropertyDto>> {
   assertPermission(ctx, "properties:view");
   const property = await prisma.property.findFirst({
     where: { id, companyId: ctx.companyId, deletedAt: null },
@@ -309,7 +357,7 @@ export async function createProperty(
   ctx: AuthContext,
   input: z.infer<typeof createPropertySchema>,
   requestId: string
-): Promise<Property> {
+): Promise<ReturnType<typeof mapPropertyDto>> {
   assertPermission(ctx, "properties:write");
   assertBranchAccess(ctx, input.branchId);
 
@@ -487,7 +535,7 @@ export async function updateProperty(
   id: string,
   input: z.infer<typeof updatePropertySchema>,
   requestId: string
-): Promise<Property> {
+): Promise<ReturnType<typeof mapPropertyDto>> {
   assertPermission(ctx, "properties:write");
   const existing = await prisma.property.findFirst({
     where: { id, companyId: ctx.companyId, deletedAt: null },
@@ -499,6 +547,20 @@ export async function updateProperty(
   }
 
   const updated = await withTransaction(async (tx) => {
+    if (input.images !== undefined) {
+      await tx.propertyImage.deleteMany({ where: { propertyId: id } });
+      if (input.images.length > 0) {
+        await tx.propertyImage.createMany({
+          data: input.images.map((img) => ({
+            propertyId: id,
+            url: img.url,
+            caption: img.caption ?? "",
+            uploadedAt: img.uploadedAt ? new Date(img.uploadedAt) : new Date(),
+          })),
+        });
+      }
+    }
+
     const prop = await tx.property.update({
       where: { id },
       data: {
@@ -534,7 +596,11 @@ export async function updateProperty(
           : {}),
         ...(input.hasRepair !== undefined ? { hasRepair: input.hasRepair } : {}),
         ...(input.hasComplaint !== undefined ? { hasComplaint: input.hasComplaint } : {}),
-        ...(input.heroImage !== undefined ? { heroImage: input.heroImage } : {}),
+        ...(input.heroImage !== undefined
+          ? { heroImage: input.heroImage }
+          : input.images && input.images.length > 0 && !existing.heroImage
+          ? { heroImage: input.images[0].url }
+          : {}),
       },
       include: PROPERTY_INCLUDE,
     });
@@ -569,7 +635,7 @@ export async function archiveProperty(
   ctx: AuthContext,
   id: string,
   requestId: string
-): Promise<Property> {
+): Promise<ReturnType<typeof mapPropertyDto>> {
   assertPermission(ctx, "properties:write");
   const existing = await prisma.property.findFirst({
     where: { id, companyId: ctx.companyId, deletedAt: null },

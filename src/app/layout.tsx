@@ -16,8 +16,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="min-h-full bg-[#F5F1E9] text-[#252B35] flex flex-col">
+    <html lang="en" className="h-full antialiased" suppressHydrationWarning>
+      <body
+        className="min-h-full bg-[#F5F1E9] text-[#252B35] flex flex-col"
+        suppressHydrationWarning
+      >
         <AuthProvider>
           <BranchProvider>
             {children}

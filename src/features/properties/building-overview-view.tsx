@@ -15,19 +15,11 @@ import { ErrorState } from "@/components/shared/state-views";
 import { RoleGuard } from "@/components/shared/role-guard";
 import { BranchAccessRestricted } from "@/components/shared/branch-access-restricted";
 import { useBranch } from "@/hooks/use-branch";
+import { formatDailyRateWithUnit } from "@/features/properties/lib/daily-rent-calculator";
 import { canonicalPropertiesService } from "@/services/api";
 import type { DataProvenance, RentableProperty } from "@/types/entities";
 import { cn } from "@/lib/utils";
 import { getBranchDisplayName } from "@/lib/branch-display";
-
-function formatGBP(amount: number | null | undefined): string {
-  if (amount == null) return "—";
-  return new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency: "GBP",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
 
 function formatProvenanceLabel(provenance: DataProvenance): {
   label: string;
@@ -336,7 +328,7 @@ function BuildingOverviewContent({
                 <th className="px-4 py-3">Property Code</th>
                 <th className="px-4 py-3">Room / Flat</th>
                 <th className="px-4 py-3">Type &amp; Layout</th>
-                <th className="px-4 py-3">Target Rent</th>
+                <th className="px-4 py-3">Daily / Nightly Rate</th>
                 <th className="px-4 py-3">Verified Tenant</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Provenance / Review</th>
@@ -367,8 +359,7 @@ function BuildingOverviewContent({
                     </div>
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-[#102541] tabular-nums whitespace-nowrap">
-                    {formatGBP(property.targetRent)}
-                    {property.targetRent != null ? "/mo" : ""}
+                    {formatDailyRateWithUnit(property.targetRent, property.rentRateUnit ?? "day")}
                   </td>
                   <td className="px-4 py-3 text-xs text-[#252B35]">
                     {propDerived.hasContradictoryData ? (

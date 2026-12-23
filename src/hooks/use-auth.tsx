@@ -6,6 +6,31 @@ import { authService } from "@/services/api";
 import { MOCK_USERS } from "@/services/mock/data";
 import type { AuthUser, UserRole } from "@/types/entities";
 
+const SESSION_CACHE_KEY = "pp_auth_user_v1";
+
+function readCachedUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(user: AuthUser | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (user) {
+      window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(user));
+    } else {
+      window.sessionStorage.removeItem(SESSION_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 interface SessionPayload {
   user: AuthUser;
   mfaVerified?: boolean;
@@ -48,16 +73,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setMfaRequired(false);
       setMfaSetupRequired(false);
+      writeCachedUser(null);
       return;
     }
     const pending = Boolean(session.mfaRequired || session.mfaSetupRequired);
     setMfaRequired(Boolean(session.mfaRequired));
     setMfaSetupRequired(Boolean(session.mfaSetupRequired));
-    setUser(pending ? null : session.user);
+    const nextUser = pending ? null : session.user;
+    setUser(nextUser);
+    writeCachedUser(nextUser);
   }, []);
 
   useEffect(() => {
     if (IS_MOCK_MODE) return;
+
+    const cached = readCachedUser();
+    if (cached) {
+      setUser(cached);
+      setIsLoading(false);
+    }
+
     let active = true;
     apiRequest<SessionPayload>("/auth/session")
       .then((res) => {
@@ -69,6 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => {
         if (active) setIsLoading(false);
       });
+
     return () => {
       active = false;
     };
@@ -81,7 +117,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const pending = mfaRequired || mfaSetupRequired;
     setMfaRequired(mfaRequired);
     setMfaSetupRequired(mfaSetupRequired);
-    setUser(pending ? null : result.user);
+    const nextUser = pending ? null : result.user;
+    setUser(nextUser);
+    if (!IS_MOCK_MODE) {
+      writeCachedUser(nextUser);
+    }
     return { user: result.user, mfaRequired, mfaSetupRequired };
   }, []);
 
@@ -95,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setMfaRequired(false);
     setMfaSetupRequired(false);
     if (!IS_MOCK_MODE) {
+      writeCachedUser(null);
       apiRequest("/auth/sign-out", { method: "POST" }).catch(() => undefined);
     }
   }, []);

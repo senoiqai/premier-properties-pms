@@ -27,6 +27,7 @@ export type Permission =
   | "compliance:write"
   | "finance:view"
   | "finance:write"
+  | "finance:approve_payouts"
   | "reports:view"
   | "reports:export"
   | "files:view"
@@ -334,6 +335,9 @@ export interface ComplianceItem {
   issuedDate: string | null;
   expiryDate: string | null;
   provider: string;
+  epcRating?: string | null;
+  contractorId?: string | null;
+  contractorName?: string | null;
   status: ComplianceStatus;
   documentName: string | null;
 }
@@ -370,6 +374,10 @@ export interface LandlordPayout {
   netPayout: number;
   scheduledDate: string;
   status: "Scheduled" | "Processing" | "Paid" | "On Hold";
+  version: number;
+  updatedAt: string;
+  preparedByUserId: string | null;
+  approvedByUserId: string | null;
 }
 
 export interface ExpenseRecord {
@@ -377,6 +385,7 @@ export interface ExpenseRecord {
   reference: string;
   propertyId: string;
   propertyTitle: string;
+  maintenanceJobId: string | null;
   branchId: string;
   category: "Maintenance" | "Compliance" | "Utilities" | "Insurance" | "Council Tax" | "Legal";
   vendorName: string;
@@ -385,6 +394,7 @@ export interface ExpenseRecord {
   rechargeableToLandlord: boolean;
   status: "Approved" | "Pending Approval" | "Paid" | "Rejected";
   description: string;
+  updatedAt: string;
 }
 
 export interface Contractor {

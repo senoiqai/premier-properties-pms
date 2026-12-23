@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -20,7 +20,11 @@ import { RoleGuard } from "@/components/shared/role-guard";
 import { BranchScopeBar } from "@/components/shared/branch-scope-bar";
 import {
   PropertyDocumentsSection,
+  validateCustomSectionName,
+  type ComplianceSlotMetadata,
   type PropertyDocumentsDraftMap,
+  type PropertySlotMetadataMap,
+  type StagedSlotFile,
 } from "@/features/properties/components/property-documents-section";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -45,7 +49,12 @@ import {
 } from "@/components/ui/dialog";
 import { useBranch } from "@/hooks/use-branch";
 import { usePermissions } from "@/hooks/use-permissions";
-import { canonicalPropertiesService, landlordsService } from "@/services/api";
+import {
+  canonicalPropertiesService,
+  complianceService,
+  landlordsService,
+} from "@/services/api";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import type { InitialDocumentAttachmentInput } from "@/services/api/canonical-properties-service";
 import type {
   BuildingGroup,
@@ -57,7 +66,10 @@ import type {
 } from "@/types/entities";
 import {
   PROPERTY_DOCUMENT_SLOTS,
+  type CustomPropertyDocumentSection,
   type PropertyDocumentSlot,
+  type PropertyLettingCategory,
+  type PropertyRentRateUnit,
 } from "@/types/property-architecture";
 import { cn } from "@/lib/utils";
 import { getBranchDisplayName } from "@/lib/branch-display";
@@ -71,6 +83,7 @@ interface PropertyDirectoryRow {
 interface FiltersState {
   addressQuery: string;
   documentType: string;
+  lettingCategory: "All" | PropertyLettingCategory;
   propertyCategory: string;
   occupancyStatus: string;
   buildingGroupId: string;
@@ -83,6 +96,7 @@ interface FiltersState {
 const DEFAULT_FILTERS: FiltersState = {
   addressQuery: "",
   documentType: "any",
+  lettingCategory: "All",
   propertyCategory: "any",
   occupancyStatus: "any",
   buildingGroupId: "any",
@@ -108,7 +122,10 @@ interface AddPropertyFormState {
   area: string;
   landlordId: string;
   targetRent: string;
+  rentRateUnit: PropertyRentRateUnit;
+  rentStartDate: string;
   portfolioStatus: PropertyPortfolioTabStatus;
+  lettingCategory: "" | PropertyLettingCategory;
   note: string;
 }
 
@@ -124,11 +141,14 @@ const INITIAL_ADD_FORM: AddPropertyFormState = {
   roomLayout: "",
   bedrooms: "",
   bathrooms: "",
-  branchId: "br-east",
+  branchId: "",
   area: "",
   landlordId: "unassigned",
   targetRent: "",
+  rentRateUnit: "day",
+  rentStartDate: "",
   portfolioStatus: "Active",
+  lettingCategory: "",
   note: "",
 };
 
@@ -270,6 +290,10 @@ function PropertyPortfolioContent() {
   const [addError, setAddError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [stagedSlotDocs, setStagedSlotDocs] = useState<PropertyDocumentsDraftMap>({});
+  const [stagedSlotMetadata, setStagedSlotMetadata] = useState<PropertySlotMetadataMap>({});
+  const [customDocSections, setCustomDocSections] = useState<CustomPropertyDocumentSection[]>([]);
+  const [stagedCustomDocs, setStagedCustomDocs] = useState<Record<string, StagedSlotFile>>({});
+  const customSectionSeqRef = useRef(0);
 
   const loadData = () => {
     setError(null);
@@ -415,10 +439,19 @@ function PropertyPortfolioContent() {
   };
 
   const effectiveAddBranchId = useMemo(() => {
-    if (addForm.branchId && canAccessBranch(addForm.branchId)) {
+    if (
+      addForm.branchId &&
+      accessibleBranches.some((b) => b.id === addForm.branchId) &&
+      canAccessBranch(addForm.branchId)
+    ) {
       return addForm.branchId;
     }
-    if (activeBranchId && activeBranchId !== "all" && canAccessBranch(activeBranchId)) {
+    if (
+      activeBranchId &&
+      activeBranchId !== "all" &&
+      accessibleBranches.some((b) => b.id === activeBranchId) &&
+      canAccessBranch(activeBranchId)
+    ) {
       return activeBranchId;
     }
     return accessibleBranches[0]?.id ?? "";
@@ -448,6 +481,19 @@ function PropertyPortfolioContent() {
       return;
     }
 
+    if (!addForm.lettingCategory) {
+      setAddError("Property Category (Council or Private) is required.");
+      return;
+    }
+    const parsedRateCheck = Number(addForm.targetRent);
+    if (!addForm.targetRent.trim() || !Number.isFinite(parsedRateCheck) || parsedRateCheck <= 0) {
+      setAddError("Daily / Nightly Rate (£) is required and must be greater than £0.");
+      return;
+    }
+    if (!addForm.rentStartDate.trim()) {
+      setAddError("Start Date is required.");
+      return;
+    }
     if (addForm.addressLine1.trim().length < 3) {
       setAddError("Street address is required (at least 3 characters).");
       return;
@@ -483,6 +529,22 @@ function PropertyPortfolioContent() {
       });
     }
 
+    for (const section of customDocSections) {
+      const staged = stagedCustomDocs[section.id];
+      if (!staged) continue;
+      docsToAttach.push({
+        name: staged.file.name,
+        category: "Compliance Certificate",
+        documentSlot: null,
+        customSectionId: section.id,
+        customSectionName: section.name,
+        fileSize: staged.fileSize,
+        fileType: staged.fileType,
+        previewUrl: staged.previewUrl,
+        file: staged.file,
+      });
+    }
+
     setIsSubmitting(true);
     try {
       const branch = accessibleBranches.find((b) => b.id === effectiveAddBranchId);
@@ -508,6 +570,7 @@ function PropertyPortfolioContent() {
           postcode: addForm.postcode,
           uprn: addForm.uprn.trim() || null,
           propertyCategory: addForm.propertyCategory,
+          lettingCategory: addForm.lettingCategory,
           floor: addForm.floor.trim() || null,
           roomLayout: addForm.roomLayout.trim() || null,
           bedrooms: Number.isFinite(parsedBeds) ? parsedBeds : null,
@@ -518,23 +581,72 @@ function PropertyPortfolioContent() {
           landlordId: landlord?.id ?? null,
           landlordName: landlord?.name ?? null,
           targetRent: Number.isFinite(parsedRent) ? parsedRent : null,
+          rentRateUnit: addForm.rentRateUnit,
+          rentStartDate: addForm.rentStartDate.trim() || null,
           portfolioStatus: addForm.portfolioStatus,
           note: addForm.note.trim() || null,
+          customDocumentSections: customDocSections,
           initialDocuments: docsToAttach,
         });
+
+      if (!IS_MOCK_MODE) {
+        const slotToCertType = {
+          EPC: "EPC Rating",
+          EICR: "EICR Electrical",
+          "Gas Safety Certificate": "Gas Safety (CP12)",
+          "Property Licence": "HMO Licence",
+        } as const;
+
+        for (const slot of PROPERTY_DOCUMENT_SLOTS) {
+          const meta = stagedSlotMetadata[slot];
+          const attachedDoc = createdDocuments.find((d) => d.documentSlot === slot);
+          if (
+            meta?.expiryDate ||
+            meta?.epcRating ||
+            meta?.contractorName ||
+            attachedDoc
+          ) {
+            await complianceService
+              .create({
+                certificateType: slotToCertType[slot],
+                certificateNumber: `${property.code}-${slot.replace(/\s+/g, "").toUpperCase()}`,
+                propertyId: property.id,
+                propertyTitle: property.title,
+                branchId: property.branchId,
+                branchName: property.branchName,
+                issuedDate: null,
+                expiryDate: meta?.expiryDate || null,
+                provider: meta?.contractorName || "",
+                epcRating: meta?.epcRating || null,
+                contractorId: meta?.contractorId || null,
+                contractorName: meta?.contractorName || null,
+                status: "Valid",
+                documentName: attachedDoc?.name ?? null,
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
 
       setProperties((prev) => [property, ...prev]);
       setStoreVersion((v) => v + 1);
       setAddOpen(false);
       setAddForm(INITIAL_ADD_FORM);
       setStagedSlotDocs({});
+      setStagedSlotMetadata({});
+      setCustomDocSections([]);
+      setStagedCustomDocs({});
       const docSummary =
         createdDocuments.length > 0
           ? ` with ${createdDocuments.length} attached document${createdDocuments.length > 1 ? "s" : ""}`
           : "";
       toast.success(
-        `${property.code} created & linked to key ${createdKey.keyTag}${docSummary} (Frontend session preview)`
+        IS_MOCK_MODE
+          ? `${property.code} created & linked to key ${createdKey.keyTag}${docSummary} (Frontend session preview)`
+          : `${property.code} saved to database & linked to key ${createdKey.keyTag}${docSummary}`
       );
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "Failed to save property.");
     } finally {
       setIsSubmitting(false);
     }
@@ -554,6 +666,12 @@ function PropertyPortfolioContent() {
     const list = directoryRows.filter((row) => {
       const { property, derived } = row;
       if (activeTab !== "All" && property.portfolioStatus !== activeTab) return false;
+      if (
+        appliedFilters.lettingCategory !== "All" &&
+        property.lettingCategory !== appliedFilters.lettingCategory
+      ) {
+        return false;
+      }
 
       if (appliedFilters.addressQuery.trim()) {
         const q = appliedFilters.addressQuery.toLowerCase();
@@ -637,9 +755,16 @@ function PropertyPortfolioContent() {
           return a.property.code.localeCompare(b.property.code);
       }
     });
-  }, [directoryRows, activeTab, appliedFilters, effectiveAppliedBuildingGroupId, sortBy]);
+  }, [
+    directoryRows,
+    activeTab,
+    appliedFilters,
+    effectiveAppliedBuildingGroupId,
+    sortBy,
+  ]);
 
   const hasActiveFilters =
+    appliedFilters.lettingCategory !== "All" ||
     appliedFilters.addressQuery !== "" ||
     appliedFilters.documentType !== "any" ||
     appliedFilters.propertyCategory !== "any" ||
@@ -732,6 +857,33 @@ function PropertyPortfolioContent() {
             {row.original.property.propertyCategory}
           </span>
         ),
+      },
+      {
+        id: "lettingCategory",
+        accessorFn: (row) => row.property.lettingCategory ?? "Unassigned",
+        header: "Category",
+        cell: ({ row }) => {
+          const cat = row.original.property.lettingCategory;
+          if (cat === "Council") {
+            return (
+              <span className="inline-flex items-center rounded-full border border-[#B8955C]/45 bg-[#FAF8F4] px-2.5 py-0.5 text-xs font-semibold text-[#102541] whitespace-nowrap">
+                Council
+              </span>
+            );
+          }
+          if (cat === "Private") {
+            return (
+              <span className="inline-flex items-center rounded-full border border-[#BBF7D0] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#15803D] whitespace-nowrap">
+                Private
+              </span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#64748B] whitespace-nowrap">
+              Unassigned
+            </span>
+          );
+        },
       },
       {
         id: "building",
@@ -951,6 +1103,43 @@ function PropertyPortfolioContent() {
             </div>
 
             <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-sm font-semibold text-[#252B35]">
+                  Property Category
+                </Label>
+                {appliedFilters.lettingCategory !== "All" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftFilters((f) => ({ ...f, lettingCategory: "All" }));
+                      setAppliedFilters((f) => ({ ...f, lettingCategory: "All" }));
+                    }}
+                    className="text-xs font-medium text-[#8E6F3E] hover:text-[#102541] hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <Select
+                value={draftFilters.lettingCategory}
+                onValueChange={(v) => {
+                  const next = v as "All" | PropertyLettingCategory;
+                  setDraftFilters((f) => ({ ...f, lettingCategory: next }));
+                  setAppliedFilters((f) => ({ ...f, lettingCategory: next }));
+                }}
+              >
+                <SelectTrigger aria-label="Filter by property category" className="border-[#E5E7EB]">
+                  <SelectValue placeholder="All" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="All">All</SelectItem>
+                  <SelectItem value="Council">Council</SelectItem>
+                  <SelectItem value="Private">Private</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
               <Label className="text-sm font-semibold text-[#252B35]">Building / Group</Label>
               <Select
                 value={effectiveDraftBuildingGroupId}
@@ -1152,7 +1341,7 @@ function PropertyPortfolioContent() {
                   <SelectItem value="code-asc">Sort: Code (A–Z)</SelectItem>
                   <SelectItem value="address-asc">Sort: Street & Room</SelectItem>
                   <SelectItem value="title-asc">Sort: Full Label</SelectItem>
-                  <SelectItem value="rent-desc">Sort: Highest Target Rent</SelectItem>
+                  <SelectItem value="rent-desc">Sort: Highest Daily / Nightly Rate</SelectItem>
                   <SelectItem value="updated-desc">Sort: Recently Updated</SelectItem>
                 </SelectContent>
               </Select>
@@ -1288,16 +1477,6 @@ function PropertyPortfolioContent() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="prop-unit-label">Room / Flat Identifier (Optional)</Label>
-                <Input
-                  id="prop-unit-label"
-                  placeholder="e.g. Room 6, Flat 2B, Shop A"
-                  value={addForm.unitLabel}
-                  onChange={(e) => setAddForm((f) => ({ ...f, unitLabel: e.target.value }))}
-                />
-              </div>
-
-              <div className="space-y-1.5">
                 <Label htmlFor="prop-portfolio-status">Portfolio Status</Label>
                 <select
                   id="prop-portfolio-status"
@@ -1313,6 +1492,38 @@ function PropertyPortfolioContent() {
                   <option value="Active">Active</option>
                   <option value="Incomplete">Incomplete (Onboarding Draft)</option>
                 </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prop-letting-category">
+                  Property Category <span className="text-red-600">*</span>
+                </Label>
+                <select
+                  id="prop-letting-category"
+                  className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
+                  value={addForm.lettingCategory}
+                  onChange={(e) =>
+                    setAddForm((f) => ({
+                      ...f,
+                      lettingCategory: e.target.value as "" | PropertyLettingCategory,
+                    }))
+                  }
+                  required
+                >
+                  <option value="">Select Council or Private…</option>
+                  <option value="Council">Council</option>
+                  <option value="Private">Private</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="prop-unit-label">Room / Flat Identifier (Optional)</Label>
+                <Input
+                  id="prop-unit-label"
+                  placeholder="e.g. Room 6, Flat 2B, Shop A"
+                  value={addForm.unitLabel}
+                  onChange={(e) => setAddForm((f) => ({ ...f, unitLabel: e.target.value }))}
+                />
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
@@ -1438,14 +1649,52 @@ function PropertyPortfolioContent() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="prop-rent">Monthly Target Rent (£, Optional)</Label>
+                <Label htmlFor="prop-rent">
+                  Daily / Nightly Rate (£) <span className="text-red-600">*</span>
+                </Label>
                 <Input
                   id="prop-rent"
                   type="number"
-                  min={0}
-                  placeholder="Leave blank if incomplete"
+                  step="0.01"
+                  min={0.01}
+                  placeholder="e.g. 1250 or 85"
                   value={addForm.targetRent}
                   onChange={(e) => setAddForm((f) => ({ ...f, targetRent: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prop-rate-type">
+                  Rate Type <span className="text-red-600">*</span>
+                </Label>
+                <select
+                  id="prop-rate-type"
+                  value={addForm.rentRateUnit}
+                  onChange={(e) =>
+                    setAddForm((f) => ({
+                      ...f,
+                      rentRateUnit: e.target.value as PropertyRentRateUnit,
+                    }))
+                  }
+                  className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
+                  required
+                >
+                  <option value="day">Daily</option>
+                  <option value="night">Nightly</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prop-rent-start">
+                  Start Date <span className="text-red-600">*</span>
+                </Label>
+                <Input
+                  id="prop-rent-start"
+                  type="date"
+                  value={addForm.rentStartDate}
+                  onChange={(e) => setAddForm((f) => ({ ...f, rentStartDate: e.target.value }))}
+                  required
                 />
               </div>
 
@@ -1470,12 +1719,47 @@ function PropertyPortfolioContent() {
               </div>
             </div>
 
-            {/* Property Documents (Optional — EPC, EICR, Gas Safety Certificate, Property Licence) */}
+            {/* Property Documents (Optional — standard + per-property custom sections) */}
             <PropertyDocumentsSection
               mode="add"
               stagedFiles={stagedSlotDocs}
+              slotMetadata={stagedSlotMetadata}
+              onChangeSlotMetadata={(slot, patch: Partial<ComplianceSlotMetadata>) =>
+                setStagedSlotMetadata((prev) => ({
+                  ...prev,
+                  [slot]: { ...prev[slot], ...patch },
+                }))
+              }
+              customSections={customDocSections}
+              stagedCustomFiles={stagedCustomDocs}
               onSelectFile={handleSelectSlotDoc}
               onClearStagedFile={handleClearSlotDoc}
+              onAddCustomSection={(name) => {
+                const err = validateCustomSectionName(name, customDocSections);
+                if (err) return { ok: false, error: err };
+                customSectionSeqRef.current += 1;
+                const id = `custom-sec-${customSectionSeqRef.current}`;
+                setCustomDocSections((prev) => [...prev, { id, name: name.trim() }]);
+                return { ok: true };
+              }}
+              onRenameCustomSection={(sectionId, newName) => {
+                const err = validateCustomSectionName(newName, customDocSections, sectionId);
+                if (err) return { ok: false, error: err };
+                setCustomDocSections((prev) =>
+                  prev.map((sec) => (sec.id === sectionId ? { ...sec, name: newName.trim() } : sec))
+                );
+                return { ok: true };
+              }}
+              onSelectCustomFile={(sectionId, staged) => {
+                setStagedCustomDocs((prev) => ({ ...prev, [sectionId]: staged }));
+              }}
+              onClearStagedCustomFile={(sectionId) => {
+                setStagedCustomDocs((prev) => {
+                  const next = { ...prev };
+                  delete next[sectionId];
+                  return next;
+                });
+              }}
             />
 
             <DialogFooter>

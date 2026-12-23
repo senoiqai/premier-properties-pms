@@ -16,6 +16,7 @@ import {
   Lock,
   Mail,
   MoreVertical,
+  Pencil,
   Phone,
   Plus,
   RotateCcw,
@@ -579,6 +580,17 @@ export function LandlordsView() {
                           View
                         </Link>
 
+                        {canWriteLandlords && (
+                          <Link
+                            href={`/landlords/${landlord.id}?action=edit`}
+                            aria-label={`Edit ${landlord.profile.fullName}`}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                            Edit
+                          </Link>
+                        )}
+
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
@@ -598,7 +610,9 @@ export function LandlordsView() {
                             </DropdownMenuItem>
                             {canWriteLandlords && (
                               <DropdownMenuItem
-                                onSelect={() => router.push(`/landlords/${landlord.id}`)}
+                                onSelect={() =>
+                                  router.push(`/landlords/${landlord.id}?action=edit`)
+                                }
                               >
                                 <Edit3 className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
                                 Edit Landlord

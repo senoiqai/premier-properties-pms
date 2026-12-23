@@ -252,6 +252,7 @@ export default function LoginPage() {
               />
               <button
                 type="button"
+                suppressHydrationWarning
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6B7280] hover:text-[#0B1F3B] cursor-pointer"
@@ -272,6 +273,7 @@ export default function LoginPage() {
           <div className="flex justify-end">
             <button
               type="button"
+              suppressHydrationWarning
               onClick={() => setForgotOpen(true)}
               className="text-sm font-medium text-[#0B1F3B] underline underline-offset-4 hover:text-[#B08D57] cursor-pointer"
             >

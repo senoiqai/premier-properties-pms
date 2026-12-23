@@ -64,22 +64,48 @@ export async function resolveAuthContextFromToken(
   const tokenHash = sha256Hex(token);
   const session = await prisma.session.findUnique({
     where: { tokenHash },
-    include: {
+    select: {
+      id: true,
+      mfaVerified: true,
+      expiresAt: true,
+      revokedAt: true,
       user: {
-        include: {
+        select: {
+          id: true,
+          companyId: true,
+          email: true,
+          fullName: true,
+          avatarInitials: true,
+          jobTitle: true,
+          status: true,
+          twoFactorEnabled: true,
+          deletedAt: true,
           userRoles: {
-            include: {
+            select: {
+              branchId: true,
               role: {
-                include: {
+                select: {
+                  code: true,
+                  name: true,
                   rolePermissions: {
-                    include: { permission: true },
+                    select: {
+                      permission: {
+                        select: { code: true },
+                      },
+                    },
                   },
                 },
               },
             },
           },
           userBranches: {
-            include: { branch: true },
+            select: {
+              branchId: true,
+              isPrimary: true,
+              branch: {
+                select: { name: true },
+              },
+            },
           },
         },
       },

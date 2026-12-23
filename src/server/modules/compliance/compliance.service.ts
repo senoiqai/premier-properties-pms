@@ -179,6 +179,10 @@ function toComplianceDto(c: {
   provider: string;
   status: ComplianceStatus;
   documentName: string | null;
+  epcRating?: string | null;
+  contractorId?: string | null;
+  contractorName?: string | null;
+  contractor?: { companyName: string } | null;
 }): ComplianceItem {
   return {
     id: c.id,
@@ -190,7 +194,10 @@ function toComplianceDto(c: {
     branchName: c.branch.name,
     issuedDate: formatNullableDateOnly(c.issuedAt),
     expiryDate: formatNullableDateOnly(c.expiresAt),
-    provider: c.provider,
+    provider: c.provider || c.contractorName || c.contractor?.companyName || "",
+    epcRating: c.epcRating,
+    contractorId: c.contractorId ?? null,
+    contractorName: c.contractorName ?? c.contractor?.companyName ?? (c.provider || null),
     status: unmapComplianceStatus(computeComplianceStatus(c.expiresAt)),
     documentName: c.documentName,
   };
@@ -277,7 +284,7 @@ export async function listCompliance(
       ...branchWhere,
       ...(filters.propertyId ? { propertyId: filters.propertyId } : {}),
     },
-    include: { property: true, branch: true },
+    include: { property: true, branch: true, contractor: true },
     orderBy: { expiresAt: "asc" },
   });
 
@@ -309,7 +316,7 @@ export async function getComplianceById(
   assertPermission(ctx, "compliance:view");
   const row = await prisma.complianceRecord.findFirst({
     where: { id, companyId: ctx.companyId },
-    include: { property: true, branch: true },
+    include: { property: true, branch: true, contractor: true },
   });
   if (!row) throw new NotFoundError("Compliance record");
   assertBranchAccess(ctx, row.branchId);
@@ -356,7 +363,7 @@ export async function updateCompliance(
           : {}),
         status,
       },
-      include: { property: true, branch: true },
+      include: { property: true, branch: true, contractor: true },
     });
 
     await recordAuditLog(
@@ -440,7 +447,7 @@ export async function createCompliance(
         documentId: input.documentId ?? null,
         documentName: input.documentName ?? null,
       },
-      include: { property: true, branch: true },
+      include: { property: true, branch: true, contractor: true },
     });
 
     await recordAuditLog(

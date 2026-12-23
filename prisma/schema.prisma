@@ -596,7 +596,8 @@ model User {
   createdProperties        Property[]              @relation("PropertyCreator")
   keyMovementsReceived     KeyMovementLog[]        @relation("KeyReceivedBy")
   paymentsRecorded         Payment[]
-  payoutsApproved          LandlordPayout[]
+  payoutsPrepared          LandlordPayout[]        @relation("PayoutPreparedBy")
+  payoutsApproved          LandlordPayout[]        @relation("PayoutApprovedBy")
   expensesCreated          Expense[]
   ledgerTxCreated          FinancialTransaction[]
   assignedMaintenanceJobs  MaintenanceJob[]        @relation("MaintenanceAssignee")
@@ -1243,6 +1244,8 @@ model LandlordPayout {
   netAmount        Decimal      @map("net_amount") @db.Decimal(12, 2)
   scheduledDate    DateTime     @map("scheduled_date") @db.Date
   status           PayoutStatus @default(SCHEDULED)
+  version          Int          @default(1)
+  preparedByUserId String?      @map("prepared_by_user_id") @db.Uuid
   approvedByUserId String?      @map("approved_by_user_id") @db.Uuid
   approvedAt       DateTime?    @map("approved_at") @db.Timestamptz(6)
   paidAt           DateTime?    @map("paid_at") @db.Timestamptz(6)
@@ -1254,7 +1257,8 @@ model LandlordPayout {
   branch     Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
   landlord   Landlord  @relation(fields: [landlordId], references: [id], onDelete: Restrict)
   property   Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
-  approvedBy User?     @relation(fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  preparedBy User?     @relation("PayoutPreparedBy", fields: [preparedByUserId], references: [id], onDelete: SetNull)
+  approvedBy User?     @relation("PayoutApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, reference])
   @@index([branchId, status, scheduledDate])
@@ -1345,6 +1349,7 @@ model Contractor {
   maintenanceJobs   MaintenanceJob[]
   maintenanceQuotes MaintenanceQuote[]
   expenses          Expense[]
+  complianceRecords ComplianceRecord[]
 
   @@unique([companyId, code])
   @@index([companyId, status, trade])
@@ -1386,6 +1391,8 @@ model MaintenanceJob {
   paymentResponsibilityRaw String?               @map("payment_responsibility_raw")
   estimatedCost            Decimal               @default(0.00) @map("estimated_cost") @db.Decimal(12, 2)
   finalInvoiceAmount       Decimal?              @map("final_invoice_amount") @db.Decimal(12, 2)
+  createdByUserId          String?               @map("created_by_user_id") @db.Uuid
+  updatedByUserId          String?               @map("updated_by_user_id") @db.Uuid
   createdAt                DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                DateTime?             @map("deleted_at") @db.Timestamptz(6)
@@ -1516,6 +1523,8 @@ model ComplianceRecord {
   propertyId        String           @map("property_id") @db.Uuid
   unitId            String?          @map("unit_id") @db.Uuid
   complianceTypeId  String           @map("compliance_type_id") @db.Uuid
+  contractorId      String?          @map("contractor_id") @db.Uuid
+  contractorName    String?          @map("contractor_name")
   certificateType   String           @map("certificate_type")
   certificateNumber String           @map("certificate_number")
   referenceNumber   String?          @map("reference_number")
@@ -1526,6 +1535,8 @@ model ComplianceRecord {
   status            ComplianceStatus @default(VALID)
   documentId        String?          @map("document_id") @db.Uuid
   documentName      String?          @map("document_name")
+  createdByUserId   String?          @map("created_by_user_id") @db.Uuid
+  updatedByUserId   String?          @map("updated_by_user_id") @db.Uuid
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1534,11 +1545,13 @@ model ComplianceRecord {
   property       Property                @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   unit           Unit?                   @relation(fields: [unitId], references: [id], onDelete: SetNull)
   complianceType ComplianceType          @relation(fields: [complianceTypeId], references: [id], onDelete: Restrict)
+  contractor     Contractor?             @relation(fields: [contractorId], references: [id], onDelete: SetNull)
   document       Document?               @relation(fields: [documentId], references: [id], onDelete: SetNull)
   reminderLogs   ComplianceReminderLog[]
 
   @@index([branchId, status, expiresAt])
   @@index([propertyId])
+  @@index([contractorId])
   @@map("compliance_records")
 }
 
@@ -1630,6 +1643,22 @@ model Document {
   @@index([ownerType, ownerId])
   @@index([provider, providerFileId])
   @@map("documents")
+}
+
+model DocumentFolder {
+  id               String            @id @default(uuid()) @db.Uuid
+  companyId        String            @map("company_id") @db.Uuid
+  ownerType        DocumentOwnerType @map("owner_type")
+  ownerId          String            @map("owner_id") @db.Uuid
+  provider         StorageProvider   @default(GOOGLE_DRIVE)
+  providerFolderId String            @map("provider_folder_id")
+  folderName       String            @default("") @map("folder_name")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([provider, ownerType, ownerId])
+  @@index([companyId, ownerType, ownerId])
+  @@map("document_folders")
 }
 
 model DocumentAccessLog {

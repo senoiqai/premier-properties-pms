@@ -128,6 +128,9 @@ export type PropertyCategory =
   | "Other"
   | (string & {});
 
+export type PropertyLettingCategory = "Council" | "Private";
+export type PropertyRentRateUnit = "day" | "night";
+
 export type RentableOccupancyStatus =
   | "Occupied"
   | "Available"
@@ -154,6 +157,7 @@ export interface RentableProperty {
   title: string;
   address: PropertyAddress;
   propertyCategory: PropertyCategory;
+  lettingCategory?: PropertyLettingCategory | null;
   branchId: string;
   branchName: string;
   portfolioStatus: PropertyPortfolioTabStatus;
@@ -173,12 +177,15 @@ export interface RentableProperty {
   area?: string | null;
   note?: string | null;
   targetRent?: number | null;
+  rentRateUnit?: PropertyRentRateUnit;
+  rentStartDate?: string | null;
   depositAmount?: number | null;
   vacantSinceDate?: string | null;
   landlordId?: string | null;
   landlordName?: string | null;
   heroImage?: string | null;
   images?: PropertyImage[];
+  customDocumentSections?: CustomPropertyDocumentSection[];
 
   // Provenance, reversibility & review metadata
   provenance: DataProvenance;
@@ -353,11 +360,18 @@ export const PROPERTY_DOCUMENT_SLOTS: readonly PropertyDocumentSlot[] = [
   "Property Licence",
 ] as const;
 
+export interface CustomPropertyDocumentSection {
+  id: string;
+  name: string;
+}
+
 export interface CanonicalDocumentRecord extends ScopedRecordReference {
   id: string;
   name: string;
   category: DocumentFile["category"] | "Tenancy" | "Property" | "Maintenance" | "Compliance";
   documentSlot?: PropertyDocumentSlot | null;
+  customSectionId?: string | null;
+  customSectionName?: string | null;
   entityType: DocumentFile["entityType"];
   entityReference: string;
   branchId: string;

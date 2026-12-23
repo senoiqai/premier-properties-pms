@@ -26,6 +26,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { AssigneeProfileCard } from "@/features/maintenance/components/maintenance-badges";
 import { useMaintenanceStore } from "@/features/maintenance/context/maintenance-store-context";
 import {
+  getMaintenanceSourceLabel,
   type MaintenanceAssignee,
   type MaintenanceAssigneeType,
   type MaintenancePriority,
@@ -399,7 +400,7 @@ export function CreateJobView() {
                             )}
                             aria-hidden="true"
                           />
-                          {src}
+                          {getMaintenanceSourceLabel(src)}
                         </button>
                       );
                     })}

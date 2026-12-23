@@ -1,6 +1,17 @@
 export type LandlordEntityType = "Individual" | "Company";
 export type LandlordRecordStatus = "Active" | "Archived";
 export type LandlordBranch = "London" | "Essex" | "Kent";
+export type LandlordTenancyType = "Private" | "Council";
+
+export interface LandlordTenancyAssignment {
+  tenantType: LandlordTenancyType;
+  propertyId: string;
+  propertyAddress: string;
+  unitId?: string | null;
+  unitLabel?: string | null;
+  moveInDate?: string | null;
+  leaseEndDate?: string | null;
+}
 export type LandlordVerificationDocSlot =
   | "Landlord ID"
   | "Proof of Ownership"
@@ -96,6 +107,7 @@ export interface LandlordRecord {
   profile: LandlordProfile;
   bankDetails: LandlordBankDetails;
   linkedProperties: LinkedPropertyRef[];
+  tenancyAssignment?: LandlordTenancyAssignment | null;
   guaranteedRentAgreement: GuaranteedRentAgreementSummary | null;
   documents: LandlordDocumentRecord[];
 }

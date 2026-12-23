@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ChevronLeft, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,12 @@ import {
   type PreviewDocumentData,
 } from "@/features/properties/shared/document-preview-dialog";
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
+import {
+  TenancyAssignmentFields,
+  toTenancyAssignmentDraft,
+  validateTenancyAssignmentDraft,
+  type TenancyAssignmentDraft,
+} from "@/features/landlords/components/tenancy-assignment-fields";
 import { VerificationDocumentsSection, type VerificationDocumentsDraftMap } from "@/features/landlords/components/verification-documents-section";
 import { useLandlordsStore } from "@/features/landlords/context/landlords-store-context";
 import {
@@ -39,7 +45,9 @@ import { cn } from "@/lib/utils";
 
 export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { can } = usePermissions();
+  const canWriteLandlords = can("landlords:write");
   const canManageFiles = can("files:write");
   const {
     getLandlordById,
@@ -50,12 +58,18 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
   } = useLandlordsStore();
   const landlord = getLandlordById(landlordId);
 
-  const [editOpen, setEditOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(
+    () => searchParams.get("action") === "edit" && canWriteLandlords
+  );
   const [editVerificationDrafts, setEditVerificationDrafts] =
     useState<VerificationDocumentsDraftMap>({});
   const [editRemovedSlots, setEditRemovedSlots] = useState<
     Partial<Record<LandlordVerificationDocSlot, boolean>>
   >({});
+  const [editTenancyDraft, setEditTenancyDraft] = useState<TenancyAssignmentDraft>(() =>
+    toTenancyAssignmentDraft(landlord?.tenancyAssignment)
+  );
+  const [editTenancyError, setEditTenancyError] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<PreviewDocumentData | null>(null);
   const [formState, setFormState] = useState({
     landlordType: (landlord?.profile.landlordType ?? "Individual") as LandlordEntityType,
@@ -116,6 +130,8 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
     });
     setEditVerificationDrafts({});
     setEditRemovedSlots({});
+    setEditTenancyDraft(toTenancyAssignmentDraft(landlord.tenancyAssignment));
+    setEditTenancyError(null);
     setEditOpen(true);
   };
 
@@ -165,7 +181,16 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
       toast.error("Name and email address are required");
       return;
     }
-    updateLandlord(landlord.id, formState);
+    const tenancyCheck = validateTenancyAssignmentDraft(editTenancyDraft);
+    if (tenancyCheck.error) {
+      setEditTenancyError(tenancyCheck.error);
+      return;
+    }
+    setEditTenancyError(null);
+    updateLandlord(landlord.id, {
+      ...formState,
+      tenancyAssignment: tenancyCheck.assignment,
+    });
 
     let docChanges = 0;
     if (canManageFiles) {
@@ -420,6 +445,19 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
                   }
                 />
               </div>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4]/50 p-4">
+              <h3 className="text-sm font-bold text-[#102541]">Tenancy &amp; Assignment</h3>
+              <TenancyAssignmentFields
+                value={editTenancyDraft}
+                onChange={(next) => {
+                  setEditTenancyDraft(next);
+                  if (editTenancyError) setEditTenancyError(null);
+                }}
+                error={editTenancyError}
+                idPrefix="ll-edit-ta"
+              />
             </div>
 
             <VerificationDocumentsSection

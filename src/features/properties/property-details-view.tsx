@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -67,12 +67,22 @@ import {
 } from "@/features/properties/shared/document-preview-dialog";
 import {
   PropertyDocumentsSection,
+  validateCustomSectionName,
   type PropertyDocumentsDraftMap,
+  type StagedSlotFile,
 } from "@/features/properties/components/property-documents-section";
+import {
+  calculateCalendarRentDue,
+  formatDailyRateWithUnit,
+  formatRentGbp,
+  type RentRateUnit,
+} from "@/features/properties/lib/daily-rent-calculator";
 import { inferPropertyDocumentSlot } from "@/services/api/canonical-properties-service";
 import {
   PROPERTY_DOCUMENT_SLOTS,
+  type CustomPropertyDocumentSection,
   type PropertyDocumentSlot,
+  type PropertyLettingCategory,
 } from "@/types/property-architecture";
 import { triggerMockPdfDownload } from "@/features/properties/shared/download-helper";
 import {
@@ -97,6 +107,7 @@ import type {
   PropertyType,
   RentableProperty,
 } from "@/types/entities";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import { cn, formatDate } from "@/lib/utils";
 
 const DETAIL_TABS = [
@@ -270,6 +281,15 @@ function PropertyDetailsRouteContent({ propertyId }: { propertyId: string }) {
   }
 
   if (resolution.kind === "not_found") {
+    if (!IS_MOCK_MODE) {
+      return (
+        <SingleRentablePropertyView
+          canonicalPropertyId={propertyId}
+          matchedVia="canonical_property_id"
+          requestedId={propertyId}
+        />
+      );
+    }
     return (
       <div className="space-y-4">
         <Link
@@ -368,6 +388,14 @@ function SingleRentablePropertyView({
   const [editRemovedSlots, setEditRemovedSlots] = useState<
     Partial<Record<PropertyDocumentSlot, boolean>>
   >({});
+  const [editCustomSections, setEditCustomSections] = useState<CustomPropertyDocumentSection[]>(
+    []
+  );
+  const [editStagedCustomDocs, setEditStagedCustomDocs] = useState<Record<string, StagedSlotFile>>(
+    {}
+  );
+  const [editRemovedCustomIds, setEditRemovedCustomIds] = useState<Record<string, boolean>>({});
+  const editCustomSectionSeqRef = useRef(0);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [inspectionOpen, setInspectionOpen] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
@@ -377,6 +405,7 @@ function SingleRentablePropertyView({
   // Editable property fields ONLY (derived values are never editable here)
   const [editForm, setEditForm] = useState({
     unitLabel: "",
+    lettingCategory: "" as "" | PropertyLettingCategory,
     addressLine1: "",
     city: "",
     postcode: "",
@@ -387,6 +416,8 @@ function SingleRentablePropertyView({
     bathrooms: "",
     area: "",
     targetRent: "",
+    rentRateUnit: "day" as RentRateUnit,
+    rentStartDate: "",
     note: "",
   });
 
@@ -419,6 +450,7 @@ function SingleRentablePropertyView({
         if (!prop) return;
         setEditForm({
           unitLabel: prop.address.unitLabel ?? "",
+          lettingCategory: prop.lettingCategory ?? "",
           addressLine1: prop.address.addressLine1,
           city: prop.address.city,
           postcode: prop.address.postcode,
@@ -429,6 +461,8 @@ function SingleRentablePropertyView({
           bathrooms: prop.bathrooms != null ? String(prop.bathrooms) : "",
           area: prop.area ?? "",
           targetRent: prop.targetRent != null ? String(prop.targetRent) : "",
+          rentRateUnit: prop.rentRateUnit ?? "day",
+          rentStartDate: prop.rentStartDate ?? "",
           note: prop.note ?? "",
         });
         if (prop.buildingGroupId) {
@@ -606,6 +640,9 @@ function SingleRentablePropertyView({
       fileSize: doc.fileSize,
       metadata: [
         { label: "Property", value: `${property.code} — ${property.title}` },
+        ...(doc.customSectionName
+          ? [{ label: "Document Section", value: doc.customSectionName }]
+          : []),
         { label: "Category", value: doc.category },
         { label: "File Type", value: doc.fileType },
         { label: "Uploaded", value: `${doc.uploadedAt} by ${doc.uploadedBy}` },
@@ -618,12 +655,58 @@ function SingleRentablePropertyView({
   const existingSlotDocs: Partial<
     Record<PropertyDocumentSlot, CanonicalDocumentRecord>
   > = {};
+  const existingCustomDocsById: Record<string, CanonicalDocumentRecord> = {};
   for (const doc of scopedOperational.propertyDocuments) {
+    if (doc.customSectionId) {
+      if (!existingCustomDocsById[doc.customSectionId]) {
+        existingCustomDocsById[doc.customSectionId] = doc;
+      }
+      continue;
+    }
     const slot = inferPropertyDocumentSlot(doc);
     if (slot && !existingSlotDocs[slot]) {
       existingSlotDocs[slot] = doc;
     }
   }
+
+  const openEditModal = () => {
+    setEditForm({
+      unitLabel: property.address.unitLabel ?? "",
+      lettingCategory: property.lettingCategory ?? "",
+      addressLine1: property.address.addressLine1,
+      city: property.address.city,
+      postcode: property.address.postcode,
+      uprn: property.address.uprn ?? "",
+      floor: property.floor ?? "",
+      roomLayout: property.roomLayout ?? "",
+      bedrooms: property.bedrooms != null ? String(property.bedrooms) : "",
+      bathrooms: property.bathrooms != null ? String(property.bathrooms) : "",
+      area: property.area ?? "",
+      targetRent: property.targetRent != null ? String(property.targetRent) : "",
+      rentRateUnit: property.rentRateUnit ?? "day",
+      rentStartDate: property.rentStartDate ?? "",
+      note: property.note ?? "",
+    });
+    const baseSections: CustomPropertyDocumentSection[] = [
+      ...(property.customDocumentSections ?? []),
+    ];
+    const seenIds = new Set(baseSections.map((s) => s.id));
+    for (const doc of scopedOperational.propertyDocuments) {
+      if (doc.customSectionId && !seenIds.has(doc.customSectionId)) {
+        seenIds.add(doc.customSectionId);
+        baseSections.push({
+          id: doc.customSectionId,
+          name: doc.customSectionName ?? "Custom Document",
+        });
+      }
+    }
+    setEditCustomSections(baseSections);
+    setEditStagedDocs({});
+    setEditRemovedSlots({});
+    setEditStagedCustomDocs({});
+    setEditRemovedCustomIds({});
+    setEditOpen(true);
+  };
 
   const handleDownloadCanonicalDocument = (doc: CanonicalDocumentRecord) => {
     if (doc.previewUrl) {
@@ -772,10 +855,19 @@ function SingleRentablePropertyView({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEditProperty || isSavingEdit) return;
+    if (!editForm.lettingCategory) {
+      toast.error("Property Category (Council or Private) is required.");
+      return;
+    }
+    if (editForm.targetRent.trim() !== "" && !editForm.rentStartDate.trim()) {
+      toast.error("Start Date is required when a Daily / Nightly Rate is set.");
+      return;
+    }
     setIsSavingEdit(true);
     try {
       const updated = await canonicalPropertiesService.updateProperty(property.id, {
         unitLabel: editForm.unitLabel.trim() || null,
+        lettingCategory: editForm.lettingCategory,
         addressLine1: editForm.addressLine1.trim(),
         city: editForm.city.trim(),
         postcode: editForm.postcode.trim(),
@@ -786,7 +878,10 @@ function SingleRentablePropertyView({
         bathrooms: editForm.bathrooms.trim() === "" ? null : Number(editForm.bathrooms),
         area: editForm.area.trim() || null,
         targetRent: editForm.targetRent.trim() === "" ? null : Number(editForm.targetRent),
+        rentRateUnit: editForm.rentRateUnit,
+        rentStartDate: editForm.rentStartDate.trim() || null,
         note: editForm.note.trim() || null,
+        customDocumentSections: editCustomSections,
       });
 
       let docChanges = 0;
@@ -810,11 +905,40 @@ function SingleRentablePropertyView({
             docChanges += 1;
           }
         }
+
+        for (const section of editCustomSections) {
+          const staged = editStagedCustomDocs[section.id];
+          const existing = existingCustomDocsById[section.id];
+          if (staged) {
+            await canonicalPropertiesService.upsertPropertyCustomSectionDocument(
+              property.id,
+              section.id,
+              section.name,
+              {
+                name: staged.file.name,
+                category: "Compliance Certificate",
+                documentSlot: null,
+                customSectionId: section.id,
+                customSectionName: section.name,
+                fileSize: staged.fileSize,
+                fileType: staged.fileType,
+                previewUrl: staged.previewUrl,
+                file: staged.file,
+              }
+            );
+            docChanges += 1;
+          } else if (editRemovedCustomIds[section.id] && existing) {
+            await canonicalPropertiesService.removePropertyDocument(property.id, existing.id);
+            docChanges += 1;
+          }
+        }
       }
 
       setProperty(updated);
       setEditStagedDocs({});
       setEditRemovedSlots({});
+      setEditStagedCustomDocs({});
+      setEditRemovedCustomIds({});
       setRefreshTick((t) => t + 1);
       setEditOpen(false);
       const docNote =
@@ -914,6 +1038,7 @@ function SingleRentablePropertyView({
           fileSize: item.fileSize,
           fileType: mappedType,
           expiryDate: item.expiryDate.trim() || null,
+          file: item.file,
         });
         existingKeys.add(dedupeKey);
         successCount += 1;
@@ -1050,6 +1175,19 @@ function SingleRentablePropertyView({
                   <Home className="h-3.5 w-3.5 text-[#102541]" aria-hidden="true" />
                   {property.propertyCategory}
                 </span>
+                {property.lettingCategory === "Council" ? (
+                  <span className="inline-flex items-center rounded-full border border-[#B8955C]/45 bg-[#FAF8F4] px-2.5 py-0.5 text-xs font-semibold text-[#102541]">
+                    Council
+                  </span>
+                ) : property.lettingCategory === "Private" ? (
+                  <span className="inline-flex items-center rounded-full border border-[#BBF7D0] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
+                    Private
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
+                    Category: Unassigned
+                  </span>
+                )}
                 <StatusBadge
                   status={
                     property.portfolioStatus === "Archived"
@@ -1081,15 +1219,15 @@ function SingleRentablePropertyView({
 
               <p className="text-[11px] text-[#6B7280]">
                 Canonical ID: <span className="font-mono">{property.id}</span>
-                {property.legacyRefs.legacyPropertyId && (
+                {property.legacyRefs?.legacyPropertyId && (
                   <>
                     {" · "}Legacy Ref:{" "}
                     <span className="font-mono">
                       {property.legacyRefs.legacyPropertyId}
-                      {property.legacyRefs.legacyUnitId
+                      {property.legacyRefs?.legacyUnitId
                         ? ` / ${property.legacyRefs.legacyUnitId}`
                         : ""}
-                      {property.legacyRefs.legacyUnitCode
+                      {property.legacyRefs?.legacyUnitCode
                         ? ` (${property.legacyRefs.legacyUnitCode})`
                         : ""}
                     </span>
@@ -1104,7 +1242,7 @@ function SingleRentablePropertyView({
 
           <div className="flex flex-wrap items-center gap-2">
             <PermissionGate permission="properties:write">
-              <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+              <Button variant="outline" size="sm" onClick={openEditModal}>
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 Edit Property
               </Button>
@@ -1291,10 +1429,61 @@ function SingleRentablePropertyView({
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <dt className="font-semibold text-[#252B35]">Target Rent</dt>
+                    <dt className="font-semibold text-[#252B35]">Daily / Nightly Rate</dt>
                     <dd className="text-right font-semibold text-[#102541]">
-                      {formatGBP(property.targetRent)}
-                      {property.targetRent != null ? "/mo" : ""}
+                      {formatDailyRateWithUnit(property.targetRent, property.rentRateUnit ?? "day")}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <dt className="font-semibold text-[#252B35]">Start Date</dt>
+                    <dd className="text-right text-[#5C5346]">
+                      {property.rentStartDate ? formatDate(property.rentStartDate) : "Not set"}
+                    </dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 py-2.5">
+                    <dt className="font-semibold text-[#252B35]">Rent Due</dt>
+                    <dd className="text-right">
+                      {(() => {
+                        if (property.targetRent == null || !property.rentStartDate) {
+                          return <span className="text-[#5C5346]">—</span>;
+                        }
+                        const startMatch = /^(\d{4})-(\d{2})-\d{2}$/.exec(property.rentStartDate);
+                        if (!startMatch) {
+                          return <span className="text-[#5C5346]">—</span>;
+                        }
+                        const startYear = Number(startMatch[1]);
+                        const startMonth = Number(startMatch[2]);
+                        const now = new Date();
+                        const currentYear = now.getFullYear();
+                        const currentMonth = now.getMonth() + 1;
+                        const useStartPeriod =
+                          startYear * 12 + startMonth > currentYear * 12 + currentMonth;
+                        const billingYear = useStartPeriod ? startYear : currentYear;
+                        const billingMonth = useStartPeriod ? startMonth : currentMonth;
+                        const unit: RentRateUnit = property.rentRateUnit ?? "day";
+                        const calc = calculateCalendarRentDue({
+                          rate: property.targetRent,
+                          rateUnit: unit,
+                          startDateIso: property.rentStartDate,
+                          billingYear,
+                          billingMonth,
+                        });
+                        if (!calc) {
+                          return <span className="text-[#5C5346]">—</span>;
+                        }
+                        const unitLabel = unit === "night" ? "nights" : "days";
+                        return (
+                          <div>
+                            <span className="font-bold text-[#102541] tabular-nums">
+                              {formatRentGbp(calc.rentDue)}
+                            </span>
+                            <p className="text-[11px] text-[#6B7280]">
+                              {calc.billingPeriodLabel} · {calc.chargeableDays} {unitLabel}
+                              {calc.isPartialPeriod ? " (Part-period)" : ""}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
@@ -3051,7 +3240,7 @@ function SingleRentablePropertyView({
                                   <FileText className="h-4 w-4 text-[#6D28D9]" aria-hidden="true" />
                                   <span className="font-semibold text-[#102541]">{doc.name}</span>
                                   <span className="rounded bg-[#F5F3FF] px-2 py-0.5 text-[10px] text-[#6D28D9] border border-[#DDD6FE]">
-                                    {doc.category}
+                                    {doc.customSectionName ?? doc.documentSlot ?? doc.category}
                                   </span>
                                   {renderDocumentExpiryPill(doc.expiryDate)}
                                 </div>
@@ -3203,6 +3392,8 @@ function SingleRentablePropertyView({
           if (!nextOpen) {
             setEditStagedDocs({});
             setEditRemovedSlots({});
+            setEditStagedCustomDocs({});
+            setEditRemovedCustomIds({});
           }
         }}
       >
@@ -3216,6 +3407,27 @@ function SingleRentablePropertyView({
           </DialogHeader>
           <form onSubmit={handleSaveEdit} className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="ed-letting-category">
+                  Property Category <span className="text-red-600">*</span>
+                </Label>
+                <select
+                  id="ed-letting-category"
+                  className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
+                  value={editForm.lettingCategory}
+                  onChange={(e) =>
+                    setEditForm((f) => ({
+                      ...f,
+                      lettingCategory: e.target.value as "" | PropertyLettingCategory,
+                    }))
+                  }
+                  required
+                >
+                  <option value="">Select Council or Private…</option>
+                  <option value="Council">Council</option>
+                  <option value="Private">Private</option>
+                </select>
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ed-unit">Room / Flat Identifier</Label>
                 <Input
@@ -3298,13 +3510,41 @@ function SingleRentablePropertyView({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="ed-rent">Target Rent (£/mo, Optional)</Label>
+                <Label htmlFor="ed-rent">Daily / Nightly Rate (£)</Label>
                 <Input
                   id="ed-rent"
                   type="number"
+                  step="0.01"
                   min={0}
+                  placeholder="e.g. 1250 or 85"
                   value={editForm.targetRent}
                   onChange={(e) => setEditForm((f) => ({ ...f, targetRent: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ed-rate-type">Rate Type</Label>
+                <select
+                  id="ed-rate-type"
+                  value={editForm.rentRateUnit}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, rentRateUnit: e.target.value as RentRateUnit }))
+                  }
+                  className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm"
+                >
+                  <option value="day">Daily</option>
+                  <option value="night">Nightly</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ed-rent-start">
+                  Start Date {editForm.targetRent.trim() !== "" && <span className="text-red-600">*</span>}
+                </Label>
+                <Input
+                  id="ed-rent-start"
+                  type="date"
+                  value={editForm.rentStartDate}
+                  onChange={(e) => setEditForm((f) => ({ ...f, rentStartDate: e.target.value }))}
+                  required={editForm.targetRent.trim() !== ""}
                 />
               </div>
               <div className="space-y-1.5">
@@ -3330,6 +3570,10 @@ function SingleRentablePropertyView({
               stagedFiles={editStagedDocs}
               existingBySlot={existingSlotDocs}
               removedSlots={editRemovedSlots}
+              customSections={editCustomSections}
+              stagedCustomFiles={editStagedCustomDocs}
+              existingCustomById={existingCustomDocsById}
+              removedCustomIds={editRemovedCustomIds}
               canUpload={canWriteFiles}
               canRemove={canWriteFiles}
               onSelectFile={(slot, staged) => {
@@ -3348,6 +3592,41 @@ function SingleRentablePropertyView({
               }}
               onUndoRemoveExisting={(slot) => {
                 setEditRemovedSlots((prev) => ({ ...prev, [slot]: false }));
+              }}
+              onAddCustomSection={(name) => {
+                const err = validateCustomSectionName(name, editCustomSections);
+                if (err) return { ok: false, error: err };
+                editCustomSectionSeqRef.current += 1;
+                const id = `custom-sec-edit-${property.id}-${editCustomSectionSeqRef.current}`;
+                setEditCustomSections((prev) => [...prev, { id, name: name.trim() }]);
+                return { ok: true };
+              }}
+              onRenameCustomSection={(sectionId, newName) => {
+                const err = validateCustomSectionName(newName, editCustomSections, sectionId);
+                if (err) return { ok: false, error: err };
+                setEditCustomSections((prev) =>
+                  prev.map((sec) =>
+                    sec.id === sectionId ? { ...sec, name: newName.trim() } : sec
+                  )
+                );
+                return { ok: true };
+              }}
+              onSelectCustomFile={(sectionId, staged) => {
+                setEditStagedCustomDocs((prev) => ({ ...prev, [sectionId]: staged }));
+                setEditRemovedCustomIds((prev) => ({ ...prev, [sectionId]: false }));
+              }}
+              onClearStagedCustomFile={(sectionId) => {
+                setEditStagedCustomDocs((prev) => {
+                  const next = { ...prev };
+                  delete next[sectionId];
+                  return next;
+                });
+              }}
+              onMarkRemoveExistingCustom={(sectionId) => {
+                setEditRemovedCustomIds((prev) => ({ ...prev, [sectionId]: true }));
+              }}
+              onUndoRemoveExistingCustom={(sectionId) => {
+                setEditRemovedCustomIds((prev) => ({ ...prev, [sectionId]: false }));
               }}
               onViewExisting={(doc) => {
                 if (doc.previewUrl) {

@@ -54,22 +54,35 @@ export interface SavedBankAccountOption {
   accountNumber: string;
 }
 
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+}
+
+export type InvoicePaymentStatus = "Pending" | "Paid" | "Overdue";
+
 export interface CreatedInvoiceRecord {
   id: string;
   reference: string;
   invoiceDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
-  propertyId: string;
+  propertySource: "registered" | "custom";
+  propertyId: string | null;
   propertyCode: string;
   propertyAddress: string;
+  customPropertyName?: string | null;
+  landlordId?: string | null;
+  landlordName?: string | null;
+  paymentStatus: InvoicePaymentStatus;
   branchId: InvoiceBranchId;
   branchDisplayName: string;
   recipientName: string;
   recipientAddress: string;
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  totalPrice: number;
+  items: InvoiceLineItem[];
+  subtotal: number;
+  total: number;
   bankDetails: InvoiceBankDetails;
   createdAt: string; // ISO string
   persistenceMode: "api" | "session_preview";

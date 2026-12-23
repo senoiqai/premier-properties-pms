@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronLeft,
+  ClipboardCheck,
   Clock,
   CloudUpload,
   Coins,
@@ -54,6 +56,7 @@ import { useMaintenanceStore } from "@/features/maintenance/context/maintenance-
 import {
   formatCurrencyGbp,
   getAssigneeDisplayName,
+  getMaintenanceSourceLabel,
   type MaintenancePhotoItem,
   type PaymentResponsibility,
 } from "@/features/maintenance/data/maintenance-module-data";
@@ -356,8 +359,23 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
           </div>
         </div>
 
-        <PermissionGate permission="maintenance:write">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <PermissionGate permission="inspections:view">
+            <Button
+              asChild
+              variant="outline"
+              className="h-10 rounded-lg border-[#DCD6CC] bg-white px-4 text-sm font-medium text-[#102541] hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+            >
+              <Link
+                href={`/maintenance/inspections?property=${encodeURIComponent(job.propertyName)}&postcode=${encodeURIComponent(job.postcode)}&fromJob=${encodeURIComponent(job.ticketId)}&fromJobId=${encodeURIComponent(job.id)}`}
+              >
+                <ClipboardCheck className="h-4 w-4 text-[#B8955C]" aria-hidden="true" />
+                Property Inspections
+              </Link>
+            </Button>
+          </PermissionGate>
+
+          <PermissionGate permission="maintenance:write">
             <Button
               asChild
               variant="outline"
@@ -379,9 +397,157 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
                 </Link>
               </Button>
             )}
-          </div>
-        </PermissionGate>
+          </PermissionGate>
+        </div>
       </div>
+
+      {/* 7-Stage Status Progression Timeline — Horizontal Stepper */}
+      {(() => {
+        const currentStage = timelineStages.find((s) => s.state === "current") ?? null;
+        return (
+          <section
+            aria-label="Status Progression Timeline"
+            className="rounded-xl border border-[#E5E0D8] bg-white px-5 py-5 shadow-xs space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-[#111827]">
+                <Clock className="h-5 w-5 text-[#102541]" aria-hidden="true" />
+                <h2 className="text-sm font-bold">Status Progression Timeline</h2>
+              </div>
+              {currentStage ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2563EB]/25 bg-[#2563EB]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2563EB]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                  Current Stage: {currentStage.label}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#BBF7D0] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
+                  <Check className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
+                  All Stages Completed
+                </span>
+              )}
+            </div>
+
+            <div className="overflow-x-auto pb-1">
+              <ol className="flex min-w-[780px] items-start">
+                {timelineStages.map((stage, idx) => {
+                  const isFirst = idx === 0;
+                  const isLast = idx === timelineStages.length - 1;
+                  const prevCompleted = !isFirst && timelineStages[idx - 1].state === "completed";
+                  const tooltipText = [
+                    `${stage.label}: ${stage.detail}`,
+                    stage.state === "completed" && stage.timestamp
+                      ? `${stage.timestamp}${stage.actor ? ` · ${stage.actor}` : ""}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" — ");
+
+                  return (
+                    <li
+                      key={stage.key}
+                      title={tooltipText}
+                      aria-current={stage.state === "current" ? "step" : undefined}
+                      className="relative flex flex-1 flex-col items-center px-2 text-center"
+                    >
+                      {/* Left horizontal connector */}
+                      {!isFirst && (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "absolute top-4 right-1/2 left-0 h-0.5",
+                            prevCompleted ? "bg-[#16A34A]" : "bg-[#E2E8F0]"
+                          )}
+                        />
+                      )}
+
+                      {/* Right horizontal connector */}
+                      {!isLast && (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "absolute top-4 right-0 left-1/2 h-0.5",
+                            stage.state === "completed" ? "bg-[#16A34A]" : "bg-[#E2E8F0]"
+                          )}
+                        />
+                      )}
+
+                      {/* Stage circle indicator */}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "relative z-10 flex h-8 w-8 items-center justify-center rounded-full transition-colors",
+                          stage.state === "completed" && "bg-[#16A34A] text-white shadow-xs",
+                          stage.state === "current" &&
+                            "border-2 border-[#2563EB] bg-white text-[#2563EB] ring-4 ring-[#2563EB]/15",
+                          stage.state === "pending" &&
+                            "border-2 border-[#CBD5E1] bg-white text-[#94A3B8]",
+                          stage.state === "skipped" &&
+                            "border-2 border-dashed border-[#CBD5E1] bg-[#F1F5F9] text-[#94A3B8]"
+                        )}
+                      >
+                        {stage.state === "completed" ? (
+                          <Check className="h-4 w-4 stroke-[2.5]" />
+                        ) : stage.state === "current" ? (
+                          <span className="h-2.5 w-2.5 rounded-full bg-[#2563EB]" />
+                        ) : stage.state === "skipped" ? (
+                          <span className="text-xs font-semibold">—</span>
+                        ) : (
+                          <span className="text-xs font-semibold tabular-nums">{idx + 1}</span>
+                        )}
+                      </span>
+
+                      {/* Stage name */}
+                      <p
+                        className={cn(
+                          "mt-2.5 text-xs font-semibold leading-tight",
+                          stage.state === "current"
+                            ? "text-[#2563EB]"
+                            : stage.state === "completed"
+                              ? "text-[#111827]"
+                              : "text-[#6B7280]"
+                        )}
+                      >
+                        {stage.label}
+                      </p>
+
+                      {/* Status badge for current / skipped */}
+                      {stage.state === "current" && (
+                        <span className="mt-1 inline-flex rounded-full bg-[#2563EB]/10 px-2 py-0.5 text-[10px] font-semibold text-[#2563EB]">
+                          Current Stage
+                        </span>
+                      )}
+                      {stage.state === "skipped" && (
+                        <span className="mt-1 inline-flex rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-medium text-[#64748B]">
+                          Not Required
+                        </span>
+                      )}
+
+                      {/* Timestamp & actor for completed stages */}
+                      {stage.state === "completed" && stage.timestamp && (
+                        <div className="mt-1 space-y-0.5">
+                          <p className="text-[11px] font-medium leading-snug text-[#4B5563]">
+                            {stage.timestamp}
+                          </p>
+                          {stage.actor && (
+                            <p className="text-[10px] leading-snug text-[#6B7280]">{stage.actor}</p>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+
+            {currentStage && (
+              <p className="rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] px-3.5 py-2 text-xs text-[#4B5563]">
+                <span className="font-semibold text-[#102541]">{currentStage.label}:</span>{" "}
+                {currentStage.detail}
+              </p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Mandatory Separated Workflow Milestones Card (Req #10) */}
       <section className="rounded-xl border border-[#E5E0D8] bg-white p-5 shadow-xs">
@@ -584,7 +750,7 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
                   {job.issueDescription}
                 </dd>
               </div>
-              <DetailRow label="Source" value={job.source} />
+              <DetailRow label="Source" value={getMaintenanceSourceLabel(job.source)} />
               <DetailRow label="Reported Date" value={job.reportedAt} />
             </dl>
           </section>
@@ -834,85 +1000,6 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
                 </PermissionGate>
               </div>
             </div>
-          </section>
-
-          {/* 7-Stage Status Progression Timeline (Mandatory Req #5) */}
-          <section className="rounded-xl border border-[#E5E0D8] bg-white px-6 py-5 shadow-xs space-y-4">
-            <div className="flex items-center gap-2.5 text-[#111827]">
-              <Clock className="h-5 w-5 text-[#1E242E]" aria-hidden="true" />
-              <h2 className="text-sm font-bold">Status Progression Timeline</h2>
-            </div>
-
-            <ol className="relative space-y-0">
-              {timelineStages.map((stage, idx) => {
-                const isLast = idx === timelineStages.length - 1;
-                return (
-                  <li
-                    key={stage.key}
-                    className={cn(
-                      "relative pb-4 pl-7",
-                      isLast && "pb-0"
-                    )}
-                  >
-                    {!isLast && (
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "absolute left-[5px] top-4 bottom-0 w-px",
-                          stage.state === "completed" ? "bg-[#16A34A]" : "bg-[#CBD5E1]"
-                        )}
-                      />
-                    )}
-
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "absolute left-0 top-1 h-3 w-3 rounded-full",
-                        stage.state === "completed" && "bg-[#16A34A]",
-                        stage.state === "current" &&
-                          "border-2 border-[#2563EB] bg-white ring-2 ring-[#2563EB]/20",
-                        stage.state === "pending" &&
-                          "border-2 border-[#94A3B8] bg-white",
-                        stage.state === "skipped" &&
-                          "border-2 border-dashed border-[#94A3B8] bg-[#F1F5F9]"
-                      )}
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p
-                        className={cn(
-                          "text-sm font-semibold",
-                          stage.state === "pending" || stage.state === "skipped"
-                            ? "text-[#6B7280]"
-                            : "text-[#111827]"
-                        )}
-                      >
-                        {stage.label}
-                      </p>
-                      {stage.state === "current" && (
-                        <span className="rounded bg-[#2563EB]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#2563EB]">
-                          Current Stage
-                        </span>
-                      )}
-                      {stage.state === "skipped" && (
-                        <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
-                          Not Required
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="mt-0.5 text-xs text-[#6B7280]">{stage.detail}</p>
-
-                    {stage.state === "completed" && stage.timestamp && (
-                      <p className="mt-0.5 text-[11px] font-medium text-[#4B5563]">
-                        {stage.timestamp}
-                        {stage.actor ? ` · ${stage.actor}` : ""}
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
           </section>
 
           {/* Chronological Activity History */}

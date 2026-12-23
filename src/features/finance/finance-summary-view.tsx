@@ -16,14 +16,28 @@ import {
   BarChart3,
   Coins,
   Download,
+  Eye,
   FileSpreadsheet,
   FileText,
   HandCoins,
+  Pencil,
   PieChart,
   Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { usePermissions } from "@/hooks/use-permissions";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import { exportRowsToCsv } from "@/features/properties/shared/download-helper";
 import {
   FINANCE_MAIN_TABS,
@@ -32,15 +46,20 @@ import {
   triggerLandlordStatementDownload,
   triggerPnLDownload,
 } from "@/features/finance/components/finance-shared";
-import { useFinanceStore } from "@/features/finance/context/finance-store-context";
+import {
+  RENT_PAYMENT_STATUS_OPTIONS,
+  useFinanceStore,
+} from "@/features/finance/context/finance-store-context";
 import {
   CreateInvoiceButton,
   CreateInvoiceDialog,
 } from "@/features/finance/components/create-invoice-dialog";
+import { InvoicePreviewDialog } from "@/features/finance/components/invoice-preview-dialog";
 import {
   formatInvoiceDateUk,
   formatInvoiceGbp,
   getInvoiceBranchBrand,
+  type CreatedInvoiceRecord,
 } from "@/features/finance/lib/invoice-branding";
 import { downloadBrandedInvoicePdf } from "@/features/finance/lib/invoice-pdf-generator";
 import {
@@ -54,8 +73,8 @@ import {
   isWithinDateRange,
   roundCurrency,
   type DateRangePreset,
-  type FinancialStatus,
   type LandlordPayoutRecord,
+  type RentIncomeRecord,
 } from "@/features/finance/data/finance-module-data";
 import { cn } from "@/lib/utils";
 
@@ -65,11 +84,15 @@ export const FINANCE_TABS = FINANCE_MAIN_TABS.map(({ label, href }) => ({
   href,
 }));
 
-type OverviewTenancyFilter = "Private" | "Council";
+type OverviewTenancyType = "Private" | "Council";
+type OverviewTenancyFilter = "All" | OverviewTenancyType;
 
 interface FinanceOverviewRow {
   id: string;
-  tenancyType: OverviewTenancyFilter;
+  invoiceNumber: string;
+  rentPeriod: string;
+  payerName: string;
+  tenancyType: OverviewTenancyType;
   landlordRentDue: string | null;
   propertyAddress: string;
   rent: number;
@@ -77,7 +100,7 @@ interface FinanceOverviewRow {
   commission: number | null;
   deduction: number | null;
   balance: number;
-  status: FinancialStatus;
+  status: RentIncomeRecord["status"];
 }
 
 const MONTH_LABELS = [
@@ -102,9 +125,25 @@ const MONTH_KEYS = [
 ];
 
 export function FinanceSummaryView() {
-  const { rentRecords, payoutRecords, expenseRecords, createdInvoices } =
-    useFinanceStore();
+  const { can } = usePermissions();
+  const canEditPaymentStatus = can("finance:write");
+  const {
+    rentRecords,
+    payoutRecords,
+    expenseRecords,
+    createdInvoices,
+    updateRentPaymentStatus,
+  } = useFinanceStore();
   const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<CreatedInvoiceRecord | null>(null);
+
+  // Edit Payment Status dialog state
+  const [editingStatusRow, setEditingStatusRow] = useState<FinanceOverviewRow | null>(null);
+  const [draftStatus, setDraftStatus] =
+    useState<RentIncomeRecord["status"]>("Unreceipted");
+  const [manualConfirmed, setManualConfirmed] = useState(false);
+  const [statusNote, setStatusNote] = useState("");
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   // Filter draft & applied states
   const [datePresetDraft, setDatePresetDraft] =
@@ -121,7 +160,7 @@ export function FinanceSummaryView() {
   const [appliedBranch, setAppliedBranch] = useState("All");
   const [appliedProperty, setAppliedProperty] = useState("All");
 
-  const [overviewFilter, setOverviewFilter] = useState<OverviewTenancyFilter>("Private");
+  const [overviewFilter, setOverviewFilter] = useState<OverviewTenancyFilter>("All");
 
   const handleApplyFilters = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -331,6 +370,9 @@ export function FinanceSummaryView() {
 
         return {
           id: r.id,
+          invoiceNumber: r.invoiceNumber,
+          rentPeriod: r.rentPeriod,
+          payerName: r.tenantOrCouncilName,
           tenancyType: r.payerType === "Council" ? "Council" : "Private",
           landlordRentDue: unambiguousPayout ? formatUkDate(unambiguousPayout.periodDate) : null,
           propertyAddress: `${r.propertyName} – ${r.unitName}`,
@@ -351,13 +393,74 @@ export function FinanceSummaryView() {
       if (row.tenancyType === "Council") councilCount += 1;
       else privateCount += 1;
     }
-    return { privateCount, councilCount };
+    return {
+      allCount: overviewRows.length,
+      councilCount,
+      privateCount,
+    };
   }, [overviewRows]);
 
   const filteredOverviewRows = useMemo(
-    () => overviewRows.filter((row) => row.tenancyType === overviewFilter),
+    () =>
+      overviewFilter === "All"
+        ? overviewRows
+        : overviewRows.filter((row) => row.tenancyType === overviewFilter),
     [overviewRows, overviewFilter]
   );
+
+  const openEditStatusDialog = (row: FinanceOverviewRow) => {
+    if (!canEditPaymentStatus) return;
+    setEditingStatusRow(row);
+    setDraftStatus(row.status);
+    setManualConfirmed(false);
+    setStatusNote("");
+    setStatusError(null);
+  };
+
+  const closeEditStatusDialog = () => {
+    setEditingStatusRow(null);
+    setManualConfirmed(false);
+    setStatusNote("");
+    setStatusError(null);
+  };
+
+  const requiresManualReceiptConfirm =
+    editingStatusRow !== null &&
+    draftStatus !== editingStatusRow.status &&
+    (draftStatus === "Paid / Receipted" || draftStatus === "Part-paid");
+
+  const handleSavePaymentStatus = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStatusRow || !canEditPaymentStatus) return;
+
+    if (draftStatus === editingStatusRow.status) {
+      closeEditStatusDialog();
+      return;
+    }
+
+    if (requiresManualReceiptConfirm && !manualConfirmed) {
+      setStatusError(
+        "Please confirm that you have manually verified payment has been received."
+      );
+      return;
+    }
+
+    const result = updateRentPaymentStatus(editingStatusRow.id, {
+      status: draftStatus,
+      manualConfirmation: manualConfirmed,
+      note: statusNote,
+    });
+
+    if (!result.ok) {
+      setStatusError(result.error ?? "Unable to update payment status.");
+      return;
+    }
+
+    toast.success(
+      `Payment status for ${editingStatusRow.propertyAddress} updated to "${draftStatus}"${IS_MOCK_MODE ? " (Session preview)" : ""}`
+    );
+    closeEditStatusDialog();
+  };
 
   const handleExportCsv = () => {
     exportRowsToCsv(
@@ -720,8 +823,9 @@ export function FinanceSummaryView() {
             >
               {(
                 [
-                  { id: "Private", count: overviewCounts.privateCount },
+                  { id: "All", count: overviewCounts.allCount },
                   { id: "Council", count: overviewCounts.councilCount },
+                  { id: "Private", count: overviewCounts.privateCount },
                 ] as const
               ).map((option) => {
                 const active = overviewFilter === option.id;
@@ -780,14 +884,18 @@ export function FinanceSummaryView() {
                 </th>
                 <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Deduction</th>
                 <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Balance</th>
-                <th className="px-4 py-3 text-center font-semibold whitespace-nowrap">Status</th>
+                <th className="min-w-[236px] px-4 py-3 text-center font-semibold whitespace-nowrap">
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF0F4]">
               {filteredOverviewRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-sm text-[#666666]">
-                    No {overviewFilter} records match the active filters.
+                    {overviewFilter === "All"
+                      ? "No records match the active filters."
+                      : `No ${overviewFilter} records match the active filters.`}
                   </td>
                 </tr>
               ) : (
@@ -814,8 +922,32 @@ export function FinanceSummaryView() {
                     <td className="px-4 py-3.5 text-right font-semibold text-[#222222] whitespace-nowrap tabular-nums">
                       {formatGbp(row.balance)}
                     </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <FinanceStatusBadge status={row.status} />
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <div
+                        className={cn(
+                          "mx-auto grid items-center",
+                          canEditPaymentStatus
+                            ? "w-[212px] grid-cols-[176px_28px] gap-2"
+                            : "w-fit grid-cols-1"
+                        )}
+                      >
+                        <div className="flex items-center justify-center">
+                          <FinanceStatusBadge status={row.status} />
+                        </div>
+                        {canEditPaymentStatus && (
+                          <div className="flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => openEditStatusDialog(row)}
+                              title="Edit payment status"
+                              aria-label={`Edit payment status for ${row.propertyAddress}`}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#4B5563] transition-colors hover:bg-[#F3F4F6] hover:text-[#102541] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8955C] cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -881,23 +1013,35 @@ export function FinanceSummaryView() {
                         <div className="font-mono text-xs font-bold text-[#102541]">
                           {inv.reference}
                         </div>
-                        {inv.persistenceMode === "session_preview" && (
-                          <span className="mt-0.5 inline-block rounded bg-[#FAF8F4] px-1.5 py-0.5 text-[10px] font-medium text-[#8A7148]">
-                            Session preview
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <span className="inline-block rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]">
+                            {inv.items.length} {inv.items.length === 1 ? "item" : "items"}
                           </span>
-                        )}
+                          {inv.persistenceMode === "session_preview" && (
+                            <span className="inline-block rounded bg-[#FAF8F4] px-1.5 py-0.5 text-[10px] font-medium text-[#8A7148]">
+                              Session preview
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="font-medium text-[#222222]">
                           {inv.propertyCode ? `${inv.propertyCode} — ` : ""}
                           {inv.propertyAddress}
                         </div>
-                        <span
-                          className="mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
-                          style={{ backgroundColor: brand.primaryHex }}
-                        >
-                          {brand.displayName}
-                        </span>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                            style={{ backgroundColor: brand.primaryHex }}
+                          >
+                            {brand.displayName}
+                          </span>
+                          {inv.propertySource === "custom" && (
+                            <span className="inline-flex items-center rounded-full border border-[#E5DCCB] bg-[#FAF8F4] px-2 py-0.5 text-[10px] font-medium text-[#7C6746]">
+                              Custom Property
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="font-medium text-[#222222]">{inv.recipientName}</div>
@@ -912,22 +1056,34 @@ export function FinanceSummaryView() {
                         {formatInvoiceDateUk(inv.dueDate)}
                       </td>
                       <td className="px-4 py-3.5 text-right font-bold text-[#102541] whitespace-nowrap tabular-nums">
-                        {formatInvoiceGbp(inv.totalPrice)}
+                        {formatInvoiceGbp(inv.total)}
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            const filename = downloadBrandedInvoicePdf(inv);
-                            toast.success(`Downloaded ${filename}`);
-                          }}
-                          className="h-8 border-[#DCD6CC] bg-white px-3 text-xs font-semibold text-[#102541] hover:border-[#B8955C] hover:bg-[#FAF8F4]"
-                        >
-                          <Download className="h-3.5 w-3.5 text-[#B8955C]" aria-hidden="true" />
-                          Download PDF
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setPreviewInvoice(inv)}
+                            className="h-8 border-[#DCD6CC] bg-white px-2.5 text-xs font-semibold text-[#102541] hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+                          >
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            View
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              const filename = downloadBrandedInvoicePdf(inv);
+                              toast.success(`Downloaded ${filename}`);
+                            }}
+                            className="h-8 border-[#DCD6CC] bg-white px-3 text-xs font-semibold text-[#102541] hover:border-[#B8955C] hover:bg-[#FAF8F4]"
+                          >
+                            <Download className="h-3.5 w-3.5 text-[#B8955C]" aria-hidden="true" />
+                            Download PDF
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -942,6 +1098,131 @@ export function FinanceSummaryView() {
         open={createInvoiceOpen}
         onOpenChange={setCreateInvoiceOpen}
       />
+
+      {/* Saved Invoice Preview / Reopen Dialog */}
+      <InvoicePreviewDialog
+        invoice={previewInvoice}
+        onOpenChange={(open) => {
+          if (!open) setPreviewInvoice(null);
+        }}
+      />
+
+      {/* Edit Payment Status Dialog */}
+      <Dialog
+        open={Boolean(editingStatusRow)}
+        onOpenChange={(open) => {
+          if (!open) closeEditStatusDialog();
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit Payment Status</DialogTitle>
+            <DialogDescription>
+              Manually update the payment status after confirming receipt outside the system.
+            </DialogDescription>
+          </DialogHeader>
+
+          {editingStatusRow && (
+            <form onSubmit={handleSavePaymentStatus} className="space-y-4">
+              <div className="space-y-1.5 rounded-lg border border-[#E5E0D8] bg-[#FAF8F4] px-3.5 py-2.5 text-xs">
+                <p className="font-semibold text-[#102541]">
+                  {editingStatusRow.propertyAddress}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[#4B5563]">
+                  <span>
+                    {editingStatusRow.invoiceNumber} · {editingStatusRow.rentPeriod}
+                  </span>
+                  <span>
+                    Rent: <strong className="text-[#102541]">{formatGbp(editingStatusRow.rent)}</strong>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-[#64748B]">Current Status:</span>
+                  <FinanceStatusBadge status={editingStatusRow.status} />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="overview-edit-status" className="text-xs font-semibold text-[#1E242E]">
+                  Payment Status
+                </Label>
+                <select
+                  id="overview-edit-status"
+                  value={draftStatus}
+                  onChange={(e) => {
+                    setDraftStatus(e.target.value as RentIncomeRecord["status"]);
+                    setManualConfirmed(false);
+                    setStatusError(null);
+                  }}
+                  className="flex h-10 w-full rounded-lg border border-[#DCD6CC] bg-white px-3 text-sm text-[#1E242E] focus:border-[#102541] focus:outline-none focus:ring-2 focus:ring-[#B8955C]/30"
+                >
+                  {RENT_PAYMENT_STATUS_OPTIONS.map((statusOption) => (
+                    <option key={statusOption} value={statusOption}>
+                      {statusOption}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {requiresManualReceiptConfirm && (
+                <label className="flex items-start gap-2.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#78350F] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={manualConfirmed}
+                    onChange={(e) => {
+                      setManualConfirmed(e.target.checked);
+                      setStatusError(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#D97706] accent-[#102541]"
+                  />
+                  <span>
+                    <strong>Manual payment confirmation required:</strong> I confirm that I have
+                    manually verified payment has been received before setting this status to{" "}
+                    <strong>{draftStatus}</strong>.
+                  </span>
+                </label>
+              )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="overview-status-note" className="text-xs font-semibold text-[#1E242E]">
+                  Verification Note (Optional)
+                </Label>
+                <Input
+                  id="overview-status-note"
+                  placeholder="e.g. Verified on Barclays statement 17 Dec"
+                  value={statusNote}
+                  onChange={(e) => setStatusNote(e.target.value)}
+                />
+              </div>
+
+              {statusError && (
+                <p role="alert" className="text-xs font-medium text-red-600">
+                  {statusError}
+                </p>
+              )}
+
+              {IS_MOCK_MODE && (
+                <p className="text-[11px] text-[#6B7280]">
+                  Session preview mode: status updates persist across navigation and page reloads in
+                  this browser session. Backend persistence requires a status-update API endpoint.
+                </p>
+              )}
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={closeEditStatusDialog}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="bg-[#102541] text-white hover:bg-[#19355B]"
+                >
+                  Save
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
