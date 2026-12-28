@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { AlertCircle, CloudUpload, FileImage, FileText, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 
 export interface StagedDocumentItem {
   id: string;
@@ -55,7 +56,9 @@ export function MultiDocumentUpload({
   maxFiles = 15,
   label = "Drag & drop certificates or documents here, or browse",
   helperText = "Select multiple files together or add them individually one at a time",
-  noticeText = "Temporary browser session preview — selected files are kept in frontend session state only and are not permanently stored until backend storage is connected.",
+  noticeText = IS_MOCK_MODE
+    ? "Temporary browser session preview — selected files are kept in frontend session state only and are not permanently stored until backend storage is connected."
+    : "Selected files will be uploaded and saved to the database.",
   renderItemControls,
 }: MultiDocumentUploadProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);

@@ -340,6 +340,7 @@ export interface ComplianceItem {
   contractorId?: string | null;
   contractorName?: string | null;
   status: ComplianceStatus;
+  documentId?: string | null;
   documentName: string | null;
 }
 

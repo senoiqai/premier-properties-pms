@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -33,6 +33,7 @@ import {
   triggerUrlFileDownload,
 } from "@/features/properties/shared/download-helper";
 import { IS_MOCK_MODE } from "@/lib/api-client";
+import { propertiesService } from "@/services/api";
 import { resolveCrossModulePropertyLink } from "@/features/properties/shared/resolve-property-link";
 import { SafePropertyLink } from "@/features/properties/shared/safe-property-link";
 import {
@@ -112,13 +113,57 @@ export function FileUploadDialog({
   const selectableBranches: readonly FilesBranch[] =
     allowedBranches && allowedBranches.length > 0 ? allowedBranches : FILES_BRANCHES;
 
-  const selectableProperties = useMemo(
-    () =>
-      FILES_PROPERTY_CATALOG.filter((p) =>
-        selectableBranches.includes(p.branch)
-      ),
-    [selectableBranches]
-  );
+  const [dbProperties, setDbProperties] = useState<
+    Array<{
+      propertyId: string;
+      propertyName: string;
+      branchId: string;
+      branch: FilesBranch;
+      units: string[];
+    }>
+  >([]);
+
+  useEffect(() => {
+    if (IS_MOCK_MODE || !open) return;
+    let active = true;
+    propertiesService
+      .list()
+      .then((items) => {
+        if (!active) return;
+        setDbProperties(
+          items.map((p) => {
+            const b = p.branchName ?? "";
+            const mappedBranch: FilesBranch =
+              FILES_BRANCHES.find((fb) => fb === b) ??
+              (b.includes("Woodford")
+                ? "Premier Properties Woodford"
+                : b.includes("Aymont")
+                ? "Aymont Property"
+                : "Premier Properties Stratford");
+            return {
+              propertyId: p.id,
+              propertyName: p.title,
+              branchId: p.branchId,
+              branch: mappedBranch,
+              units: ["Whole Property"],
+            };
+          })
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const selectableProperties = useMemo(() => {
+    if (!IS_MOCK_MODE && dbProperties.length > 0) {
+      return dbProperties;
+    }
+    return FILES_PROPERTY_CATALOG.filter((p) =>
+      selectableBranches.includes(p.branch)
+    ).map((p) => ({ ...p, branchId: "" }));
+  }, [selectableBranches, dbProperties]);
 
   const [stagedFiles, setStagedFiles] = useState<StagedRepoUploadItem[]>([]);
   const [defaultFileType, setDefaultFileType] = useState<ManagedFileType>("Certificate");
@@ -275,6 +320,7 @@ export function FileUploadDialog({
         landlordName,
         maintenanceJobId: linkedType === "Maintenance Job" ? maintenanceJobId : undefined,
         branch: effectiveBranch,
+        branchId: (selectedProperty as { branchId?: string }).branchId || undefined,
         accessRoles,
         notes,
         previewUrl,
@@ -285,7 +331,9 @@ export function FileUploadDialog({
       results.push({
         fileName: cleanName,
         ok: true,
-        message: `Added as ${item.managedFileType} (${effectiveBranch}) — temporary browser session preview.`,
+        message: IS_MOCK_MODE
+          ? `Added as ${item.managedFileType} (${effectiveBranch}) — temporary browser session preview.`
+          : `Uploaded and saved as ${item.managedFileType} (${effectiveBranch}) to database.`,
       });
     }
 
@@ -294,7 +342,9 @@ export function FileUploadDialog({
 
     if (uploadedCount > 0 && failedIds.size === 0) {
       toast.success(
-        `${uploadedCount} ${uploadedCount === 1 ? "file" : "files"} added to Files & Templates (Temporary browser session preview)`
+        IS_MOCK_MODE
+          ? `${uploadedCount} ${uploadedCount === 1 ? "file" : "files"} added to Files & Templates (Temporary browser session preview)`
+          : `${uploadedCount} ${uploadedCount === 1 ? "file" : "files"} uploaded and saved to database`
       );
     } else if (uploadedCount > 0) {
       toast.warning(`${uploadedCount} added, ${failedIds.size} require attention.`);
@@ -313,8 +363,9 @@ export function FileUploadDialog({
         <DialogHeader>
           <DialogTitle>Upload Files &amp; Certificates</DialogTitle>
           <DialogDescription>
-            Select multiple documents or certificates together, or add them individually. Stored
-            in temporary browser session preview only (not permanently uploaded to server storage).
+            {IS_MOCK_MODE
+              ? "Select multiple documents or certificates together, or add them individually. Stored in temporary browser session preview only (not permanently uploaded to server storage)."
+              : "Select multiple documents or certificates together, or add them individually to upload and save to the database."}
           </DialogDescription>
         </DialogHeader>
 

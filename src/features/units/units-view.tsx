@@ -20,6 +20,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -426,7 +427,7 @@ function UnitsDirectoryContent() {
         toast.success(
           `Assigned ${values.tenantName.trim()} to ${updatedCount} rentable ${
             updatedCount === 1 ? "record" : "records"
-          } (Frontend session preview)`
+          }${IS_MOCK_MODE ? " (Frontend session preview)" : ""}`
         );
       }
       if (blockedCount > 0) {
@@ -465,7 +466,7 @@ function UnitsDirectoryContent() {
         toast.success(
           `Marked ${updatedCount} rentable ${
             updatedCount === 1 ? "record" : "records"
-          } as Available / Void (Frontend session preview)`
+          } as Available / Void${IS_MOCK_MODE ? " (Frontend session preview)" : ""}`
         );
       }
       if (blockedCount > 0) {
@@ -504,7 +505,7 @@ function UnitsDirectoryContent() {
         toast.success(
           `Placed ${updatedCount} rentable ${
             updatedCount === 1 ? "record" : "records"
-          } On Hold (Frontend session preview)`
+          } On Hold${IS_MOCK_MODE ? " (Frontend session preview)" : ""}`
         );
       }
       if (blockedCount > 0) {
@@ -1424,7 +1425,9 @@ function UnitsDirectoryContent() {
         title="Mark Selected Records as Void?"
         description={`This will mark ${activeSelectedIds.length} selected rentable ${
           activeSelectedIds.length === 1 ? "record" : "records"
-        } as Available / Void in frontend session preview state. Records with unresolved conflicts require manual review on Property Details.`}
+        } as Available / Void${
+          IS_MOCK_MODE ? " in frontend session preview state" : ""
+        }. Records with unresolved conflicts require manual review on Property Details.`}
         confirmLabel="Mark Void"
         onConfirm={handleConfirmMarkVoid}
       />
@@ -1436,7 +1439,9 @@ function UnitsDirectoryContent() {
         title="Place Selected Records On Hold?"
         description={`This will set ${activeSelectedIds.length} selected rentable ${
           activeSelectedIds.length === 1 ? "record" : "records"
-        } to On Hold status in frontend session preview state.`}
+        } to On Hold status${
+          IS_MOCK_MODE ? " in frontend session preview state" : ""
+        }.`}
         confirmLabel="Put on Hold"
         onConfirm={handleConfirmPutOnHold}
       />

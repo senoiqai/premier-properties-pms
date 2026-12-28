@@ -401,6 +401,8 @@ function SingleRentablePropertyView({
   const [keyOpen, setKeyOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [previewDocument, setPreviewDocument] = useState<PreviewDocumentData | null>(null);
+  const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isUploadingGalleryImage, setIsUploadingGalleryImage] = useState(false);
 
   // Editable property fields ONLY (derived values are never editable here)
   const [editForm, setEditForm] = useState({
@@ -945,7 +947,11 @@ function SingleRentablePropertyView({
         docChanges > 0
           ? ` and updated ${docChanges} document${docChanges > 1 ? "s" : ""}`
           : "";
-      toast.success(`${updated.code} updated${docNote} (Frontend session preview)`);
+      toast.success(
+        IS_MOCK_MODE
+          ? `${updated.code} updated${docNote} (Frontend session preview)`
+          : `${updated.code} updated in database${docNote}`
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save property changes.");
     } finally {
@@ -1064,35 +1070,45 @@ function SingleRentablePropertyView({
     if (successCount > 0) {
       setRefreshTick((t) => t + 1);
       toast.success(
-        `${successCount} ${successCount === 1 ? "document" : "documents"} attached to ${property.code} (Temporary browser session preview)`
+        IS_MOCK_MODE
+          ? `${successCount} ${successCount === 1 ? "document" : "documents"} attached to ${property.code} (Temporary browser session preview)`
+          : `${successCount} ${successCount === 1 ? "document" : "documents"} saved to database for ${property.code}`
       );
     } else {
       toast.error("No new documents were attached. Review the messages below.");
     }
   };
 
-  const handleAddGalleryImage = async () => {
-    if (!canEditProperty) return;
-    const sampleImages = [
-      "/images/property-exterior.svg",
-      "/images/property-living.svg",
-      "/images/property-kitchen.svg",
-    ];
-    const nextUrl = sampleImages[images.length % sampleImages.length];
-    const nextImages = [
-      ...images,
-      {
-        id: `img-${Date.now()}`,
-        url: nextUrl,
-        caption: `Property View #${images.length + 1}`,
-        uploadedAt: new Date().toISOString().slice(0, 10),
-      },
-    ];
-    const updated = await canonicalPropertiesService.updateProperty(property.id, {
-      images: nextImages,
-    });
-    setProperty(updated);
-    toast.success("Sample image added to property gallery (Frontend session preview)");
+  const handleAddGalleryImage = () => {
+    if (!canEditProperty || isUploadingGalleryImage) return;
+    galleryFileInputRef.current?.click();
+  };
+
+  const handleGalleryFileSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !canEditProperty) return;
+
+    setIsUploadingGalleryImage(true);
+    try {
+      const uploadedImage =
+        await canonicalPropertiesService.uploadPropertyGalleryImage(property, file);
+      const nextImages = [...images, uploadedImage];
+      const updated = await canonicalPropertiesService.updateProperty(
+        property.id,
+        { images: nextImages }
+      );
+      setProperty(updated);
+      toast.success("Image saved to property gallery");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to upload property image"
+      );
+    } finally {
+      setIsUploadingGalleryImage(false);
+    }
   };
 
   return (
@@ -1640,6 +1656,7 @@ function SingleRentablePropertyView({
                       alt={img.caption}
                       width={400}
                       height={250}
+                      unoptimized
                       className="aspect-[16/10] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                     <div className="px-3 py-2 text-xs font-medium text-[#5C5346]">
@@ -1648,13 +1665,21 @@ function SingleRentablePropertyView({
                   </div>
                 ))}
                 <PermissionGate permission="properties:write">
+                  <input
+                    ref={galleryFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleGalleryFileSelected}
+                  />
                   <button
                     type="button"
+                    disabled={isUploadingGalleryImage}
                     onClick={handleAddGalleryImage}
-                    className="flex aspect-[16/10] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#102541]/40 bg-[#FAF8F4] text-sm font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#F5F1E9] cursor-pointer"
+                    className="flex aspect-[16/10] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#102541]/40 bg-[#FAF8F4] text-sm font-medium text-[#102541] transition-colors hover:border-[#B8955C] hover:bg-[#F5F1E9] disabled:opacity-50 cursor-pointer"
                   >
                     <Plus className="h-5 w-5" aria-hidden="true" />
-                    <span>Add Image</span>
+                    <span>{isUploadingGalleryImage ? "Uploading..." : "Add Image"}</span>
                   </button>
                 </PermissionGate>
               </div>
@@ -3221,8 +3246,9 @@ function SingleRentablePropertyView({
                       </span>
                     </div>
                     <p className="text-xs text-[#5B21B6]">
-                      Attached in temporary browser session preview only. Files are not permanently
-                      stored or synced to Files &amp; Templates until backend storage is connected.
+                      {IS_MOCK_MODE
+                        ? "Attached in temporary browser session preview only. Files are not permanently stored or synced to Files & Templates until backend storage is connected."
+                        : "Uploaded files are saved to the database and linked to Files & Templates."}
                     </p>
                     <div className="space-y-4">
                       {groupDocumentsByCategory(filteredSessionDocs).map((group) => (

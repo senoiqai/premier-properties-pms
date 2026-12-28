@@ -1,19 +1,29 @@
 -- Task 37: SD#8 property_code / unit_ref names, unique keys, and indexes
-ALTER TABLE "public"."properties" RENAME COLUMN "code" TO "property_code";
-ALTER TABLE "public"."units" RENAME COLUMN "unit_number" TO "unit_ref";
+DO $$ BEGIN
+  ALTER TABLE "public"."properties" RENAME COLUMN "code" TO "property_code";
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
 
-CREATE INDEX "properties_portfolio_status_idx" ON "public"."properties"("portfolio_status");
-CREATE INDEX "properties_landlord_id_idx" ON "public"."properties"("landlord_id");
-CREATE INDEX "units_property_id_idx" ON "public"."units"("property_id");
+DO $$ BEGIN
+  ALTER TABLE "public"."units" RENAME COLUMN "unit_number" TO "unit_ref";
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS "properties_portfolio_status_idx" ON "public"."properties"("portfolio_status");
+CREATE INDEX IF NOT EXISTS "properties_landlord_id_idx" ON "public"."properties"("landlord_id");
+CREATE INDEX IF NOT EXISTS "units_property_id_idx" ON "public"."units"("property_id");
 
 -- Task 27: unique (external_source, external_item_id)
-DROP INDEX "public"."maintenance_jobs_external_item_id_key";
-CREATE UNIQUE INDEX "maintenance_jobs_external_source_external_item_id_key" ON "public"."maintenance_jobs"("external_source", "external_item_id");
+DROP INDEX IF EXISTS "public"."maintenance_jobs_external_item_id_key";
+CREATE UNIQUE INDEX IF NOT EXISTS "maintenance_jobs_external_source_external_item_id_key" ON "public"."maintenance_jobs"("external_source", "external_item_id");
 
 -- Task 89: workbook import audit + staging tables
-CREATE TYPE "public"."WorkbookImportStatus" AS ENUM ('STAGED', 'PROMOTED', 'FAILED');
+DO $$ BEGIN
+  CREATE TYPE "public"."WorkbookImportStatus" AS ENUM ('STAGED', 'PROMOTED', 'FAILED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE "public"."workbook_import_runs" (
+CREATE TABLE IF NOT EXISTS "public"."workbook_import_runs" (
     "id" UUID NOT NULL,
     "company_id" UUID,
     "source_filename" TEXT NOT NULL,
@@ -28,10 +38,10 @@ CREATE TABLE "public"."workbook_import_runs" (
     CONSTRAINT "workbook_import_runs_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "workbook_import_runs_file_hash_key" ON "public"."workbook_import_runs"("file_hash");
-CREATE INDEX "workbook_import_runs_imported_at_idx" ON "public"."workbook_import_runs"("imported_at" DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS "workbook_import_runs_file_hash_key" ON "public"."workbook_import_runs"("file_hash");
+CREATE INDEX IF NOT EXISTS "workbook_import_runs_imported_at_idx" ON "public"."workbook_import_runs"("imported_at" DESC);
 
-CREATE TABLE "public"."staging_maintenance_board_rows" (
+CREATE TABLE IF NOT EXISTS "public"."staging_maintenance_board_rows" (
     "id" UUID NOT NULL,
     "import_run_id" UUID NOT NULL,
     "row_number" INTEGER NOT NULL,
@@ -60,10 +70,10 @@ CREATE TABLE "public"."staging_maintenance_board_rows" (
     CONSTRAINT "staging_maintenance_board_rows_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "staging_maintenance_board_rows_import_run_id_row_number_key" ON "public"."staging_maintenance_board_rows"("import_run_id", "row_number");
-CREATE INDEX "staging_maintenance_board_rows_import_run_id_item_id_idx" ON "public"."staging_maintenance_board_rows"("import_run_id", "item_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "staging_maintenance_board_rows_import_run_id_row_number_key" ON "public"."staging_maintenance_board_rows"("import_run_id", "row_number");
+CREATE INDEX IF NOT EXISTS "staging_maintenance_board_rows_import_run_id_item_id_idx" ON "public"."staging_maintenance_board_rows"("import_run_id", "item_id");
 
-CREATE TABLE "public"."staging_maintenance_update_rows" (
+CREATE TABLE IF NOT EXISTS "public"."staging_maintenance_update_rows" (
     "id" UUID NOT NULL,
     "import_run_id" UUID NOT NULL,
     "row_number" INTEGER NOT NULL,
@@ -82,9 +92,20 @@ CREATE TABLE "public"."staging_maintenance_update_rows" (
     CONSTRAINT "staging_maintenance_update_rows_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "staging_maintenance_update_rows_import_run_id_row_number_key" ON "public"."staging_maintenance_update_rows"("import_run_id", "row_number");
-CREATE INDEX "staging_maintenance_update_rows_import_run_id_item_id_idx" ON "public"."staging_maintenance_update_rows"("import_run_id", "item_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "staging_maintenance_update_rows_import_run_id_row_number_key" ON "public"."staging_maintenance_update_rows"("import_run_id", "row_number");
+CREATE INDEX IF NOT EXISTS "staging_maintenance_update_rows_import_run_id_item_id_idx" ON "public"."staging_maintenance_update_rows"("import_run_id", "item_id");
 
-ALTER TABLE "public"."workbook_import_runs" ADD CONSTRAINT "workbook_import_runs_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "public"."companies"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE "public"."staging_maintenance_board_rows" ADD CONSTRAINT "staging_maintenance_board_rows_import_run_id_fkey" FOREIGN KEY ("import_run_id") REFERENCES "public"."workbook_import_runs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "public"."staging_maintenance_update_rows" ADD CONSTRAINT "staging_maintenance_update_rows_import_run_id_fkey" FOREIGN KEY ("import_run_id") REFERENCES "public"."workbook_import_runs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "public"."workbook_import_runs" ADD CONSTRAINT "workbook_import_runs_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "public"."companies"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE "public"."staging_maintenance_board_rows" ADD CONSTRAINT "staging_maintenance_board_rows_import_run_id_fkey" FOREIGN KEY ("import_run_id") REFERENCES "public"."workbook_import_runs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE "public"."staging_maintenance_update_rows" ADD CONSTRAINT "staging_maintenance_update_rows_import_run_id_fkey" FOREIGN KEY ("import_run_id") REFERENCES "public"."workbook_import_runs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

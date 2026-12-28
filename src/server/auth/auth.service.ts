@@ -219,7 +219,15 @@ async function resolvePendingTotpSecret(userId: string): Promise<string> {
     throw new BusinessRuleError("Two-factor authentication is already enabled");
   }
   if (user.twoFactorSecretEnc) {
-    return decryptSensitive(user.twoFactorSecretEnc);
+    try {
+      return decryptSensitive(user.twoFactorSecretEnc);
+    } catch {
+      // Pending unconfirmed secret was encrypted under an older key; replace it cleanly.
+      await prisma.user.updateMany({
+        where: { id: userId, twoFactorEnabled: false },
+        data: { twoFactorSecretEnc: null },
+      });
+    }
   }
 
   const generated = generateTotpSecret();

@@ -866,6 +866,44 @@ export const canonicalPropertiesService = {
     return { property: createdProperty, createdKey, createdDocuments };
   },
 
+  async uploadPropertyGalleryImage(
+    property: { id: string; branchId: string; code: string; title: string },
+    file: File
+  ): Promise<PropertyImage> {
+    const caption = file.name.replace(/\.[^.]+$/, "") || "Property Photo";
+    const uploadedAt = new Date().toISOString().slice(0, 10);
+
+    if (IS_MOCK_MODE) {
+      return {
+        id: `img-${Date.now()}`,
+        url: URL.createObjectURL(file),
+        caption,
+        uploadedAt,
+      };
+    }
+
+    const uploaded = await uploadToBackendFilesApi(file, {
+      name: file.name,
+      category: "Property Photo",
+      propertyId: property.id,
+      branchId: property.branchId,
+      entityReference: `${property.code} — ${property.title}`,
+    });
+
+    if (!uploaded?.id && !uploaded?.webViewUrl) {
+      throw new Error("Failed to upload property image");
+    }
+
+    return {
+      id: uploaded.id ?? `img-${Date.now()}`,
+      url: uploaded.id
+        ? `/api/v1/files/${uploaded.id}/download`
+        : (uploaded.webViewUrl ?? ""),
+      caption,
+      uploadedAt,
+    };
+  },
+
   async updateProperty(
     propertyId: string,
     patch: UpdateCanonicalPropertyPatch
@@ -888,6 +926,7 @@ export const canonicalPropertiesService = {
             ? mapApiOccupancyToBackend(patch.occupancyStatus)
             : undefined,
           classification: patch.lettingCategory ?? undefined,
+          images: patch.images,
         },
       });
       const mapped = {

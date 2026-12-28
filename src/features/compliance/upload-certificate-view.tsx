@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -41,6 +41,8 @@ import {
   type ComplianceRecordType,
 } from "@/features/compliance/data/compliance-module-data";
 import { useBranch } from "@/hooks/use-branch";
+import { IS_MOCK_MODE } from "@/lib/api-client";
+import { propertiesService } from "@/services/api";
 import { cn } from "@/lib/utils";
 
 const ACCEPTED_EXTS = [".pdf", ".jpg", ".jpeg", ".png"];
@@ -104,14 +106,65 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
   const existingRecord = recordId ? getRecordById(recordId) : undefined;
   const isReplaceMode = Boolean(existingRecord);
 
+  const [dbProperties, setDbProperties] = useState<
+    Array<{
+      propertyId: string;
+      propertyName: string;
+      branchId: string;
+      branch: "London" | "Essex" | "Kent";
+      units: string[];
+      defaultLandlord: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    if (IS_MOCK_MODE) return;
+    let active = true;
+    propertiesService
+      .list()
+      .then((items) => {
+        if (!active) return;
+        setDbProperties(
+          items.map((p) => {
+            const b = p.branchName ?? "";
+            const mappedBranch: "London" | "Essex" | "Kent" = b.includes("Essex")
+              ? "Essex"
+              : b.includes("Kent")
+              ? "Kent"
+              : "London";
+            return {
+              propertyId: p.id,
+              propertyName: p.title,
+              branchId: p.branchId,
+              branch: mappedBranch,
+              units: ["Whole Property"],
+              defaultLandlord: p.landlordName ?? "",
+            };
+          })
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const accessibleComplianceProperties = useMemo(() => {
+    if (!IS_MOCK_MODE && dbProperties.length > 0) {
+      return dbProperties.map((p) => ({
+        ...p,
+        postcode: "",
+      }));
+    }
     const allowedBranches = getAccessibleComplianceBranches(
       accessibleBranches.map((b) => b.id),
       canAccessAllBranches,
       hasBranchAssignment
     );
-    return COMPLIANCE_PROPERTIES.filter((p) => allowedBranches.includes(p.branch));
-  }, [accessibleBranches, canAccessAllBranches, hasBranchAssignment]);
+    return COMPLIANCE_PROPERTIES.filter((p) => allowedBranches.includes(p.branch)).map(
+      (p) => ({ ...p, branchId: "" })
+    );
+  }, [accessibleBranches, canAccessAllBranches, hasBranchAssignment, dbProperties]);
 
   // Shared new-upload fields
   const [defaultRecordType, setDefaultRecordType] =
@@ -268,6 +321,9 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
         recordType: item.recordType,
         certificateType: item.certificateType,
         propertyId: selectedProperty.propertyId,
+        propertyTitle: selectedProperty.propertyName,
+        branchId: selectedProperty.branchId,
+        branchName: selectedProperty.branch,
         unitName,
         relatedParty,
         relatedPartyRole,
@@ -276,6 +332,7 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
         fileName: item.fileName,
         fileType: item.fileType,
         fileSize: item.fileSize,
+        file: item.file,
       });
 
       existingSignatures.add(sig);
@@ -284,7 +341,9 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
         fileName: item.fileName,
         certificateType: item.certificateType,
         ok: true,
-        message: `Added as ${created.recordCode} (expires ${formatUkDate(item.expiryDate)}) — temporary browser session preview.`,
+        message: IS_MOCK_MODE
+          ? `Added as ${created.recordCode} (expires ${formatUkDate(item.expiryDate)}) — temporary browser session preview.`
+          : `Saved as ${created.recordCode} (expires ${formatUkDate(item.expiryDate)}) to database.`,
         createdRecordId: created.id,
         createdRecordCode: created.recordCode,
       });
@@ -295,7 +354,9 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
 
     if (successCount > 0 && failedIds.size === 0) {
       toast.success(
-        `${successCount} ${successCount === 1 ? "certificate" : "certificates"} added for ${selectedProperty.propertyName} (Temporary browser session preview)`
+        IS_MOCK_MODE
+          ? `${successCount} ${successCount === 1 ? "certificate" : "certificates"} added for ${selectedProperty.propertyName} (Temporary browser session preview)`
+          : `${successCount} ${successCount === 1 ? "certificate" : "certificates"} saved for ${selectedProperty.propertyName}`
       );
     } else if (successCount > 0) {
       toast.warning(
@@ -454,8 +515,9 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
                 )}
 
                 <p className="rounded-lg border border-[#DDD6FE] bg-[#F5F3FF]/60 px-3 py-2 text-[11px] text-[#5B21B6]">
-                  Temporary browser session preview — replacement certificates are kept in frontend
-                  session state only until backend file storage is connected.
+                  {IS_MOCK_MODE
+                    ? "Temporary browser session preview — replacement certificates are kept in frontend session state only until backend file storage is connected."
+                    : "Replacement certificate will be uploaded and saved to the database."}
                 </p>
               </div>
             </>

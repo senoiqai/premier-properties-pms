@@ -24,14 +24,17 @@ import {
   mapApiComplianceItemToRecord,
   mapUiCertificateTypeToApi,
 } from "@/features/compliance/lib/map-api-compliance";
-import { IS_MOCK_MODE } from "@/lib/api-client";
-import { complianceService } from "@/services/api";
+import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { adminService, complianceService, propertiesService } from "@/services/api";
 import { useBranch } from "@/hooks/use-branch";
 
 export interface CreateComplianceRecordPayload {
   recordType: ComplianceRecordType;
   certificateType: string;
   propertyId: string;
+  propertyTitle?: string;
+  branchId?: string;
+  branchName?: string;
   unitName: string;
   relatedParty: string;
   relatedPartyRole: "Landlord" | "Tenant" | "Council" | "Contractor";
@@ -40,6 +43,7 @@ export interface CreateComplianceRecordPayload {
   fileName: string;
   fileType: string;
   fileSize: string;
+  file?: File;
   uploadedBy?: string;
 }
 
@@ -49,6 +53,7 @@ export interface ReplaceCertificatePayload {
   fileName: string;
   fileType: string;
   fileSize: string;
+  file?: File;
   uploadedBy?: string;
 }
 
@@ -129,14 +134,17 @@ export function ComplianceStoreProvider({
       const actor = payload.uploadedBy?.trim() || "Sarah Jenkins";
 
       if (usingApi) {
+        const resolvedPropTitle =
+          payload.propertyTitle ?? prop?.propertyName ?? payload.propertyId;
+        const resolvedBranchName = payload.branchName ?? prop?.branch ?? "London";
         const optimistic = mapApiComplianceItemToRecord({
           id: `temp-${Date.now()}`,
           certificateType: mapUiCertificateTypeToApi(payload.certificateType),
           certificateNumber: code,
           propertyId: payload.propertyId,
-          propertyTitle: prop?.propertyName ?? payload.propertyId,
-          branchId: "",
-          branchName: prop?.branch ?? "London",
+          propertyTitle: resolvedPropTitle,
+          branchId: payload.branchId ?? "",
+          branchName: resolvedBranchName,
           issuedDate: payload.issueDate,
           expiryDate: payload.expiryDate,
           provider: payload.relatedParty,
@@ -144,30 +152,67 @@ export function ComplianceStoreProvider({
           documentName: payload.fileName,
         });
         setRecords((prev) => [optimistic, ...prev]);
-        void complianceService
-          .create({
-            certificateType: mapUiCertificateTypeToApi(payload.certificateType),
-            certificateNumber: code,
-            propertyId: payload.propertyId,
-            propertyTitle: prop?.propertyName ?? payload.propertyId,
-            branchId: "",
-            branchName: prop?.branch ?? "London",
-            issuedDate: payload.issueDate,
-            expiryDate: payload.expiryDate,
-            provider: payload.relatedParty,
-            status: "Valid",
-            documentName: payload.fileName,
-          })
-          .then((created) => {
+
+        void (async () => {
+          try {
+            let finalBranchId = payload.branchId || "";
+            let finalPropTitle = resolvedPropTitle;
+            if (!finalBranchId) {
+              const [dbProps, branches] = await Promise.all([
+                propertiesService.list().catch(() => []),
+                adminService.listBranches().catch(() => []),
+              ]);
+              const matched = dbProps.find((p) => p.id === payload.propertyId);
+              finalBranchId = matched?.branchId ?? branches[0]?.id ?? "";
+              if (matched?.title) finalPropTitle = matched.title;
+            }
+
+            let documentId: string | null = null;
+            if (payload.file && finalBranchId) {
+              const form = new FormData();
+              form.append("file", payload.file);
+              form.append("name", payload.fileName);
+              form.append("category", "Compliance Certificate");
+              form.append("entityType", "Property");
+              if (/^[0-9a-f-]{36}$/i.test(payload.propertyId)) {
+                form.append("propertyId", payload.propertyId);
+              }
+              form.append("branchId", finalBranchId);
+              form.append("entityReference", `${code} — ${payload.certificateType}`);
+              const res = await fetch(`${API_BASE_URL}/files`, {
+                method: "POST",
+                credentials: "include",
+                body: form,
+              });
+              if (res.ok) {
+                const json = (await res.json()) as { data?: { id?: string }; id?: string };
+                documentId = json.data?.id ?? json.id ?? null;
+              }
+            }
+
+            const created = await complianceService.create({
+              certificateType: mapUiCertificateTypeToApi(payload.certificateType),
+              certificateNumber: code,
+              propertyId: payload.propertyId,
+              propertyTitle: finalPropTitle,
+              branchId: finalBranchId,
+              branchName: resolvedBranchName,
+              issuedDate: payload.issueDate,
+              expiryDate: payload.expiryDate,
+              provider: payload.relatedParty,
+              status: "Valid",
+              documentId,
+              documentName: payload.fileName,
+            });
             setRecords((prev) =>
               prev.map((r) =>
                 r.id === optimistic.id ? mapApiComplianceItemToRecord(created) : r
               )
             );
-          })
-          .catch(() => {
+          } catch {
             setRecords((prev) => prev.filter((r) => r.id !== optimistic.id));
-          });
+          }
+        })();
         return optimistic;
       }
 
