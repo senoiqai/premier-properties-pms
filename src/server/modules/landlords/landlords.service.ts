@@ -222,6 +222,7 @@ export async function updateLandlord(
         ...(input.email !== undefined ? { email: input.email.toLowerCase() } : {}),
         ...(input.phone !== undefined ? { phone: input.phone } : {}),
         ...(input.postalAddress !== undefined ? { postalAddress: input.postalAddress } : {}),
+        ...(input.branchId ? { branchId: input.branchId } : {}),
         ...(input.managementFeePercent !== undefined
           ? { managementFeePercent: input.managementFeePercent }
           : {}),

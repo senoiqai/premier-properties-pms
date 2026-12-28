@@ -15,26 +15,19 @@ import { ClipboardCheck } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  PROPERTY_INSPECTION_ROWS,
   formatPct,
   formatUkDate,
   getInspectionStatusFromDate,
-  matchesDateAndBranch,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function PropertyInspectionReport({
   filter,
 }: {
   filter: ReportFilterState;
 }) {
-  const rows = useMemo(
-    () =>
-      PROPERTY_INSPECTION_ROWS.filter((r) =>
-        matchesDateAndBranch(r.scheduledDate, r.branch, filter)
-      ),
-    [filter]
-  );
+  const { inspectionRows: rows } = useLiveReportsData(filter);
 
   const summary = useMemo(() => {
     let completed = 0;

@@ -15,22 +15,15 @@ import { Coins } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  RENT_COLLECTION_ROWS,
   formatGbp,
   formatPct,
   formatUkDate,
-  matchesDateAndBranch,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function RentCollectionReport({ filter }: { filter: ReportFilterState }) {
-  const rows = useMemo(
-    () =>
-      RENT_COLLECTION_ROWS.filter((r) =>
-        matchesDateAndBranch(r.dueDate, r.branch, filter)
-      ),
-    [filter]
-  );
+  const { rentRows: rows } = useLiveReportsData(filter);
 
   const metrics = useMemo(() => {
     const totalRentDue = rows.reduce((s, r) => s + r.rentDue, 0);

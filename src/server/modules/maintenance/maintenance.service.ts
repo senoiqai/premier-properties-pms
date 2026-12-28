@@ -94,6 +94,7 @@ export const updateMaintenanceJobSchema = z.object({
   scheduledEnd: z.string().nullable().optional(),
   estimatedCost: z.coerce.number().min(0).optional(),
   finalInvoiceAmount: z.coerce.number().min(0).nullable().optional(),
+  invoiceDocumentId: z.string().uuid().nullable().optional(),
   paymentResponsibility: createMaintenanceJobSchema.shape.paymentResponsibility.optional(),
   organisedBy: z.enum(["PP", "LL", "UNASSIGNED"]).optional(),
 });
@@ -232,7 +233,23 @@ type JobWithRelations = Prisma.MaintenanceJobGetPayload<{
   };
 }>;
 
-export function mapMaintenanceJobDto(j: JobWithRelations): MaintenanceJob {
+export function mapMaintenanceJobDto(
+  j: JobWithRelations & {
+    attachments?: Array<{
+      category: string;
+      document: {
+        id: string;
+        name: string;
+        webViewUrl: string | null;
+        fileSizeLabel: string;
+      } | null;
+    }>;
+  }
+): MaintenanceJob {
+  const invoiceAttachment = j.attachments?.find(
+    (a) => a.category === "INVOICE" && a.document
+  );
+  const invDoc = invoiceAttachment?.document ?? null;
   return {
     id: j.id,
     jobNumber: j.jobNumber,
@@ -253,6 +270,16 @@ export function mapMaintenanceJobDto(j: JobWithRelations): MaintenanceJob {
     reportedDate: formatDateOnly(j.reportedAt ?? j.createdAt),
     scheduledDate: formatNullableDateOnly(j.scheduledStart),
     estimatedCost: toNumber(j.estimatedCost),
+    finalInvoiceAmount:
+      j.finalInvoiceAmount !== null && j.finalInvoiceAmount !== undefined
+        ? toNumber(j.finalInvoiceAmount)
+        : null,
+    invoiceDocumentId: invDoc?.id ?? null,
+    invoiceDocumentName: invDoc?.name ?? null,
+    invoiceDocumentUrl: invDoc
+      ? invDoc.webViewUrl ?? `/api/v1/files/${invDoc.id}/download`
+      : null,
+    invoiceFileSize: invDoc?.fileSizeLabel ?? null,
     description: j.description,
   };
 }
@@ -285,6 +312,7 @@ export async function listMaintenanceJobs(
       branch: true,
       contractor: true,
       assignedTo: { select: { id: true, fullName: true, email: true } },
+      attachments: { include: { document: true }, orderBy: { createdAt: "desc" } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -538,6 +566,17 @@ export async function updateMaintenanceJob(
         assignedTo: { select: { id: true, fullName: true, email: true } },
       },
     });
+
+    if (input.invoiceDocumentId) {
+      await tx.maintenanceAttachment.create({
+        data: {
+          maintenanceJobId: id,
+          documentId: input.invoiceDocumentId,
+          category: "INVOICE",
+          uploadedByUserId: ctx.userId,
+        },
+      });
+    }
 
     if (existing.propertyId && (nextStatus === "COMPLETED" || nextStatus === "CANCELLED")) {
       const remainingOpen = await tx.maintenanceJob.count({

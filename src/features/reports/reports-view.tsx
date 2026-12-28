@@ -27,12 +27,12 @@ import {
   ReportsFilterControls,
 } from "@/features/reports/components/report-visuals";
 import {
-  computePortfolioKpis,
   exportExecutiveSummaryIndex,
   exportReportBySlug,
   type ReportFilterState,
   type ReportSlug,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 import { apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
 
 const SLUG_TO_REPORT_TYPE: Record<ReportSlug, string> = {
@@ -61,7 +61,7 @@ export function ReportsView() {
     branch: "All Branches",
   });
 
-  const portfolio = useMemo(() => computePortfolioKpis(filter), [filter]);
+  const { branchOptions, portfolio } = useLiveReportsData(filter);
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
@@ -203,6 +203,7 @@ export function ReportsView() {
             filter={filter}
             onChange={setFilter}
             onExport={handleExportSummary}
+            branchOptions={branchOptions}
           />
         </div>
 

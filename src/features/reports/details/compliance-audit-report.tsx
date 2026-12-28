@@ -13,21 +13,15 @@ import { Shield } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  COMPLIANCE_AUDIT_ROWS,
   formatPct,
   formatUkDate,
   getComplianceStatusFromDate,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function ComplianceAuditReport({ filter }: { filter: ReportFilterState }) {
-  const rows = useMemo(
-    () =>
-      COMPLIANCE_AUDIT_ROWS.filter((r) =>
-        filter.branch === "All Branches" ? true : r.branch === filter.branch
-      ),
-    [filter.branch]
-  );
+  const { complianceRows: rows } = useLiveReportsData(filter);
 
   const summary = useMemo(() => {
     let valid = 0;

@@ -14,25 +14,18 @@ import { Wrench } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  MAINTENANCE_SPEND_ROWS,
   formatGbp,
   formatUkDate,
-  matchesDateAndBranch,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function MaintenanceSpendReport({
   filter,
 }: {
   filter: ReportFilterState;
 }) {
-  const rows = useMemo(
-    () =>
-      MAINTENANCE_SPEND_ROWS.filter((r) =>
-        matchesDateAndBranch(r.reportedDate, r.branch, filter)
-      ),
-    [filter]
-  );
+  const { maintenanceRows: rows } = useLiveReportsData(filter);
 
   const metrics = useMemo(() => {
     const totalExpenditure = rows.reduce((s, r) => s + r.cost, 0);

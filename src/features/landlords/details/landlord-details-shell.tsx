@@ -175,7 +175,7 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
     toast.success(`Downloaded ${doc.name} (Mock preview)`);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formState.fullName.trim() || !formState.email.trim()) {
       toast.error("Name and email address are required");
@@ -187,10 +187,17 @@ export function LandlordDetailsShell({ landlordId }: { landlordId: string }) {
       return;
     }
     setEditTenancyError(null);
-    updateLandlord(landlord.id, {
-      ...formState,
-      tenancyAssignment: tenancyCheck.assignment,
-    });
+    try {
+      await updateLandlord(landlord.id, {
+        ...formState,
+        tenancyAssignment: tenancyCheck.assignment,
+      });
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save landlord details to database"
+      );
+      return;
+    }
 
     let docChanges = 0;
     if (canManageFiles) {

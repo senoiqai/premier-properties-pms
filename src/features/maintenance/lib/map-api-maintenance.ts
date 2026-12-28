@@ -72,8 +72,22 @@ export function mapApiJobToRecord(
     reportedBy: job.reportedBy,
     workCompleted: job.status === "Completed",
     invoiceRequired: Boolean(job.contractorId),
-    invoiceSubmitted: job.status === "Completed",
-    invoice: null,
+    invoiceSubmitted:
+      job.finalInvoiceAmount != null ||
+      Boolean(job.invoiceDocumentName) ||
+      job.status === "Completed",
+    invoice:
+      job.finalInvoiceAmount != null || job.invoiceDocumentName
+        ? {
+            invoiceNumber: `INV-${job.jobNumber.replace(/^MJ-/, "")}`,
+            invoiceDate: job.reportedDate,
+            finalAmount: job.finalInvoiceAmount ?? 0,
+            documentName: job.invoiceDocumentName ?? "Contractor-Invoice.pdf",
+            fileSize: job.invoiceFileSize ?? "—",
+            submittedAt: job.reportedDate,
+            submittedBy: "Staff",
+          }
+        : null,
     beforePhotos: [],
     afterPhotos: [],
     activityHistory: [

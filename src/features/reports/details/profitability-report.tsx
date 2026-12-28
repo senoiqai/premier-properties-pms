@@ -15,20 +15,13 @@ import { TrendingUp } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  PROFITABILITY_ROWS,
   formatGbp,
-  matchesDateAndBranch,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function ProfitabilityReport({ filter }: { filter: ReportFilterState }) {
-  const rows = useMemo(
-    () =>
-      PROFITABILITY_ROWS.filter((r) =>
-        matchesDateAndBranch(r.periodDate, r.branch, filter)
-      ),
-    [filter]
-  );
+  const { profitabilityRows: rows } = useLiveReportsData(filter);
 
   const totals = useMemo(() => {
     const grossIncome = rows.reduce((s, r) => s + r.grossIncome, 0);

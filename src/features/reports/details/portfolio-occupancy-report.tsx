@@ -16,10 +16,10 @@ import { Building2 } from "lucide-react";
 import { EmptyState } from "@/components/shared/state-views";
 import { ReportKpiCard } from "@/features/reports/details/report-detail-shell";
 import {
-  computePortfolioKpis,
   formatPct,
   type ReportFilterState,
 } from "@/features/reports/data/reports-module-data";
+import { useLiveReportsData } from "@/features/reports/hooks/use-live-reports-data";
 
 export function PortfolioOccupancyReport({
   filter,
@@ -27,13 +27,15 @@ export function PortfolioOccupancyReport({
   filter: ReportFilterState;
 }) {
   const {
-    rows,
-    totalProperties,
-    totalUnits,
-    occupiedUnits,
-    availableUnits,
-    occupancyRate,
-  } = useMemo(() => computePortfolioKpis(filter), [filter]);
+    portfolio: {
+      rows,
+      totalProperties,
+      totalUnits,
+      occupiedUnits,
+      availableUnits,
+      occupancyRate,
+    },
+  } = useLiveReportsData(filter);
 
   const branchChartData = useMemo(() => {
     const grouped = new Map<

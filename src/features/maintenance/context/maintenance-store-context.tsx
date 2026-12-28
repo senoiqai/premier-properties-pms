@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 import {
   financeService,
@@ -64,6 +64,7 @@ export interface AttachInvoicePayload {
   documentName: string;
   fileSize: string;
   notes?: string;
+  file?: File;
 }
 
 interface MaintenanceStoreContextValue {
@@ -321,7 +322,7 @@ export function MaintenanceStoreProvider({
         };
       })
     );
-  }, [reloadLive]);
+  }, [jobs, reloadLive]);
 
   const startWork = useCallback(async (jobId: string) => {
     if (!IS_MOCK_MODE) {
@@ -352,7 +353,7 @@ export function MaintenanceStoreProvider({
         };
       })
     );
-  }, [reloadLive]);
+  }, [jobs, reloadLive]);
 
   const markWorkCompleted = useCallback(async (jobId: string, completedBy?: string) => {
     if (!IS_MOCK_MODE) {
@@ -398,13 +399,46 @@ export function MaintenanceStoreProvider({
         };
       })
     );
-  }, [reloadLive]);
+  }, [jobs, reloadLive]);
 
   const attachInvoice = useCallback(async (jobId: string, payload: AttachInvoicePayload) => {
     if (!IS_MOCK_MODE) {
+      const targetJob = jobs.find((j) => j.id === jobId);
+      let invoiceDocumentId: string | null = null;
+      if (payload.file) {
+        const form = new FormData();
+        form.append("file", payload.file);
+        form.append("name", payload.documentName);
+        form.append("category", "Invoice");
+        form.append("entityType", "Maintenance Job");
+        if (/^[0-9a-f-]{36}$/i.test(jobId)) {
+          form.append("ownerId", jobId);
+        }
+        if (targetJob?.propertyId && /^[0-9a-f-]{36}$/i.test(targetJob.propertyId)) {
+          form.append("propertyId", targetJob.propertyId);
+        }
+        form.append(
+          "entityReference",
+          `${targetJob?.ticketId ?? jobId} — ${payload.documentName}`
+        );
+        const uploadRes = await fetch(`${API_BASE_URL}/files`, {
+          method: "POST",
+          credentials: "include",
+          body: form,
+        });
+        if (!uploadRes.ok) {
+          throw new Error("Failed to upload contractor invoice document");
+        }
+        const uploadJson = (await uploadRes.json()) as {
+          data?: { id?: string };
+          id?: string;
+        };
+        invoiceDocumentId = uploadJson.data?.id ?? uploadJson.id ?? null;
+      }
+
       await maintenanceService.update(jobId, {
         finalInvoiceAmount: payload.finalAmount,
-        status: "Awaiting Parts",
+        ...(invoiceDocumentId ? { invoiceDocumentId } : {}),
       });
       await reloadLive();
       return;
@@ -445,7 +479,7 @@ export function MaintenanceStoreProvider({
         };
       })
     );
-  }, [reloadLive]);
+  }, [jobs, reloadLive]);
 
   const toggleInvoiceRequired = useCallback((jobId: string, required: boolean) => {
     const timestamp = formatCurrentTimestamp();
@@ -510,7 +544,7 @@ export function MaintenanceStoreProvider({
         };
       })
     );
-  }, [reloadLive]);
+  }, [jobs, reloadLive]);
 
   const addJobPhotos = useCallback(
     (

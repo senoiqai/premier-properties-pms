@@ -134,22 +134,32 @@ export function AttachInvoiceView({ jobId }: { jobId: string }) {
       : job.invoice?.fileSize ?? "512 KB";
 
     setUploadProgress(40);
-    window.setTimeout(() => setUploadProgress(85), 160);
-    window.setTimeout(() => {
-      void attachInvoice(job.id, {
-        invoiceNumber,
-        invoiceDate,
-        finalAmount: amountNum,
-        documentName: docName,
-        fileSize,
-        notes,
-      });
-      setUploadProgress(100);
-      toast.success(
-        `Invoice attached to ${job.ticketId}. Job status remains open until Final Job Completion is confirmed.`
-      );
-      router.push(`/maintenance/${job.id}`);
-    }, 340);
+    void (async () => {
+      try {
+        setUploadProgress(75);
+        await attachInvoice(job.id, {
+          invoiceNumber,
+          invoiceDate,
+          finalAmount: amountNum,
+          documentName: docName,
+          fileSize,
+          notes,
+          file: selectedFile ?? undefined,
+        });
+        setUploadProgress(100);
+        toast.success(
+          `Invoice attached to ${job.ticketId}. Job status remains open until Final Job Completion is confirmed.`
+        );
+        router.push(`/maintenance/${job.id}`);
+      } catch (err) {
+        setUploadProgress(null);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to attach contractor invoice. Please try again."
+        );
+      }
+    })();
   };
 
   const inputClass =

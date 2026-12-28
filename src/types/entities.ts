@@ -264,6 +264,11 @@ export interface MaintenanceJob {
   reportedDate: string;
   scheduledDate: string | null;
   estimatedCost: number;
+  finalInvoiceAmount?: number | null;
+  invoiceDocumentId?: string | null;
+  invoiceDocumentName?: string | null;
+  invoiceDocumentUrl?: string | null;
+  invoiceFileSize?: string | null;
   description: string;
 }
 

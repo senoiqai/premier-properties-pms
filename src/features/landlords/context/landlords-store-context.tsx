@@ -126,7 +126,7 @@ interface LandlordsStoreContextValue {
   landlordsReady: boolean;
   getLandlordById: (landlordId: string) => LandlordRecord | undefined;
   addLandlord: (payload: CreateLandlordPayload) => LandlordRecord;
-  updateLandlord: (landlordId: string, payload: UpdateLandlordPayload) => void;
+  updateLandlord: (landlordId: string, payload: UpdateLandlordPayload) => Promise<void>;
   setLandlordStatus: (landlordId: string, status: LandlordRecordStatus) => void;
   uploadLandlordDocument: (
     landlordId: string,
@@ -350,17 +350,34 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
   );
 
   const updateLandlord = useCallback(
-    (landlordId: string, payload: UpdateLandlordPayload) => {
+    async (landlordId: string, payload: UpdateLandlordPayload) => {
+      const postalAddress = [
+        payload.addressLine1.trim(),
+        payload.addressLine2?.trim(),
+        payload.townCity.trim(),
+        payload.postcode.trim().toUpperCase(),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
       if (!IS_MOCK_MODE) {
-        void landlordsService
-          .update(landlordId, {
-            name: payload.fullName.trim(),
-            email: payload.email.trim(),
-            phone: payload.phone.trim(),
-            postalAddress: `${payload.addressLine1.trim()}, ${payload.townCity.trim()} ${payload.postcode.trim()}`,
-            status: payload.status === "Archived" ? "Inactive" : "Active",
-          })
-          .catch(() => {});
+        const matchedBranch = branches.find(
+          (b) =>
+            b.name.toLowerCase().includes(payload.branch.toLowerCase()) ||
+            payload.branch.toLowerCase().includes(b.name.toLowerCase())
+        );
+        await landlordsService.update(landlordId, {
+          name: payload.fullName.trim(),
+          companyName:
+            payload.landlordType === "Company"
+              ? payload.companyRegistrationNumber?.trim() || payload.fullName.trim()
+              : null,
+          email: payload.email.trim(),
+          phone: payload.phone.trim(),
+          postalAddress,
+          status: payload.status === "Archived" ? "Inactive" : "Active",
+          ...(matchedBranch ? { branchId: matchedBranch.id } : {}),
+        });
       }
       setLandlords((prev) =>
         prev.map((item) => {
@@ -397,7 +414,7 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
         })
       );
     },
-    []
+    [branches]
   );
 
   const setLandlordStatus = useCallback(
@@ -424,6 +441,7 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
           category: payload.category,
           landlordId,
           entityReference: landlordId,
+          branchId: branches[0]?.id,
         }).then((uploaded) => {
           if (!uploaded?.id) return;
           setLandlords((prev) =>

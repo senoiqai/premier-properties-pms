@@ -16,11 +16,13 @@ export function ReportsFilterControls({
   onChange,
   onExport,
   exportLabel = "Export Report",
+  branchOptions = REPORT_BRANCH_OPTIONS,
 }: {
   filter: ReportFilterState;
   onChange: (next: ReportFilterState) => void;
   onExport: () => void;
   exportLabel?: string;
+  branchOptions?: readonly string[];
 }) {
   return (
     <div className="flex flex-col items-stretch gap-2.5 sm:items-end">
@@ -67,7 +69,7 @@ export function ReportsFilterControls({
             }
             className="bg-transparent pr-2 text-sm font-medium text-[#252B35] focus:outline-none cursor-pointer"
           >
-            {REPORT_BRANCH_OPTIONS.map((branch) => (
+            {branchOptions.map((branch) => (
               <option key={branch} value={branch}>
                 {branch}
               </option>
