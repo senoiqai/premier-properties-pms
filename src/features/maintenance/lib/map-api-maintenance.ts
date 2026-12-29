@@ -70,7 +70,30 @@ export function mapApiJobToRecord(
     reportedDate: job.reportedDate,
     reportedAt: job.reportedDate,
     reportedBy: job.reportedBy,
-    workCompleted: job.status === "Completed",
+    workStartedAt:
+      job.status === "In Progress" ||
+      job.status === "Awaiting Parts" ||
+      job.status === "Completed"
+        ? job.reportedDate
+        : undefined,
+    workStartedBy:
+      job.status === "In Progress" ||
+      job.status === "Awaiting Parts" ||
+      job.status === "Completed"
+        ? job.assignedUserName ?? job.contractorName ?? job.reportedBy
+        : undefined,
+    workCompleted: job.status === "Awaiting Parts" || job.status === "Completed",
+    workCompletedAt:
+      job.status === "Awaiting Parts" || job.status === "Completed"
+        ? job.reportedDate
+        : undefined,
+    workCompletedBy:
+      job.status === "Awaiting Parts" || job.status === "Completed"
+        ? job.assignedUserName ?? job.contractorName ?? job.reportedBy
+        : undefined,
+    finalCompletedAt: job.status === "Completed" ? job.reportedDate : undefined,
+    finalCompletedBy:
+      job.status === "Completed" ? job.reportedBy : undefined,
     invoiceRequired: Boolean(job.contractorId),
     invoiceSubmitted:
       job.finalInvoiceAmount != null ||

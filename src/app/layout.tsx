@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/hooks/use-auth";
 import { BranchProvider } from "@/hooks/use-branch";
+import { GlobalLoader } from "@/components/shared/global-loader";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -24,6 +25,7 @@ export default function RootLayout({
         <AuthProvider>
           <BranchProvider>
             {children}
+            <GlobalLoader />
             <Toaster
               position="bottom-right"
               toastOptions={{

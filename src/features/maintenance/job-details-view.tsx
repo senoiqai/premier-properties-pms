@@ -25,6 +25,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
+import { IS_MOCK_MODE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -287,35 +288,57 @@ export function JobDetailsView({ jobId }: { jobId: string }) {
     if (validPhotos.length > 0) {
       addJobPhotos(job.id, category, validPhotos);
       toast.success(
-        `Added ${validPhotos.length} ${category === "before" ? "Before" : "After"} photo${validPhotos.length > 1 ? "s" : ""} (Mock preview)`
+        `Added ${validPhotos.length} ${category === "before" ? "Before" : "After"} photo${validPhotos.length > 1 ? "s" : ""}${IS_MOCK_MODE ? " (Mock preview)" : ""}`
       );
     }
   };
 
-  const handleSaveChanges = () => {
+  const handleSaveChanges = async () => {
     if (!canWrite) return;
-    if (whoPaysDraft !== job.paymentResponsibility) {
-      updatePaymentResponsibility(job.id, whoPaysDraft);
+    try {
+      if (whoPaysDraft !== job.paymentResponsibility) {
+        await updatePaymentResponsibility(job.id, whoPaysDraft);
+      }
+      toast.success(
+        IS_MOCK_MODE
+          ? `Saved updates for ${job.ticketId} (Mock preview)`
+          : `Saved updates for ${job.ticketId} to database`
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save maintenance job updates"
+      );
     }
-    toast.success(`Saved updates for ${job.ticketId} (Mock preview)`);
   };
 
-  const handleConfirmWorkCompleted = () => {
+  const handleConfirmWorkCompleted = async () => {
     if (!canWrite) return;
-    void markWorkCompleted(job.id);
-    setWorkCompleteConfirmOpen(false);
-    toast.success(
-      job.invoiceRequired && !job.invoiceSubmitted
-        ? "Work marked completed. Job moved to Awaiting Invoice."
-        : "Work marked completed. Ready for Final Job Completion sign-off."
-    );
+    try {
+      await markWorkCompleted(job.id);
+      setWorkCompleteConfirmOpen(false);
+      toast.success(
+        job.invoiceRequired && !job.invoiceSubmitted
+          ? "Work marked completed. Job moved to Awaiting Invoice."
+          : "Work marked completed. Ready for Final Job Completion sign-off."
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to mark work completed"
+      );
+    }
   };
 
-  const handleConfirmFinalComplete = () => {
+  const handleConfirmFinalComplete = async () => {
     if (!canWrite) return;
-    void completeJobFinal(job.id);
-    setFinalCompleteConfirmOpen(false);
-    toast.success(`Maintenance job ${job.ticketId} marked Completed`);
+    try {
+      await completeJobFinal(job.id);
+      setFinalCompleteConfirmOpen(false);
+      toast.success(`Maintenance job ${job.ticketId} marked Completed`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to complete maintenance job"
+      );
+    }
   };
 
   return (

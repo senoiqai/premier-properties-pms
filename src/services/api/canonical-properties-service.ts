@@ -1,4 +1,4 @@
-import { API_BASE_URL, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
 import { filesService, propertiesService } from "@/services/api";
 import { mapApiDocumentToCanonical } from "@/features/documents/lib/map-api-document";
 import {
@@ -86,6 +86,7 @@ const delay = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
 let liveProperties: RentableProperty[] = [];
 let liveBuildingGroups: BuildingGroup[] = [];
 let liveDocuments: CanonicalDocumentRecord[] = [];
+const inFlightRefreshByBranch = new Map<string, Promise<RentableProperty[]>>();
 
 function applyLiveStoreOverlay(): void {
   sessionStore = {
@@ -105,19 +106,30 @@ function applyLiveStoreOverlay(): void {
 }
 
 async function refreshLiveProperties(branchId?: string): Promise<RentableProperty[]> {
-  const [rows, docs] = await Promise.all([
+  const key = branchId ?? "__all__";
+  const pending = inFlightRefreshByBranch.get(key);
+  if (pending) return pending;
+
+  const promise = Promise.all([
     propertiesService.list(branchId),
     filesService.list(branchId).catch(() => []),
-  ]);
-  const mapped = rows.map(mapApiPropertyToRentable);
-  liveBuildingGroups = deriveBuildingGroupsFromProperties(mapped);
-  liveProperties = attachBuildingGroupIds(mapped, liveBuildingGroups);
-  liveDocuments = docs
-    .filter((doc) => Boolean(doc.propertyId))
-    .map(mapApiDocumentToCanonical);
-  applyLiveStoreOverlay();
-  notifySubscribers();
-  return liveProperties;
+  ])
+    .then(([rows, docs]) => {
+      const mapped = rows.map(mapApiPropertyToRentable);
+      liveBuildingGroups = deriveBuildingGroupsFromProperties(mapped);
+      liveProperties = attachBuildingGroupIds(mapped, liveBuildingGroups);
+      liveDocuments = docs
+        .filter((doc) => Boolean(doc.propertyId))
+        .map(mapApiDocumentToCanonical);
+      applyLiveStoreOverlay();
+      return liveProperties;
+    })
+    .finally(() => {
+      inFlightRefreshByBranch.delete(key);
+    });
+
+  inFlightRefreshByBranch.set(key, promise);
+  return promise;
 }
 
 const SUPPORTED_OCCUPANCY_STATUSES = new Set<RentableOccupancyStatus>([
@@ -348,7 +360,7 @@ async function uploadToBackendFilesApi(
   form.append("branchId", meta.branchId);
   form.append("entityReference", meta.entityReference);
 
-  const response = await fetch(`${API_BASE_URL}/files`, {
+  const response = await apiFetch(`${API_BASE_URL}/files`, {
     method: "POST",
     credentials: "include",
     body: form,
@@ -527,7 +539,6 @@ export const canonicalPropertiesService = {
             .map(mapApiDocumentToCanonical);
         }
         applyLiveStoreOverlay();
-        notifySubscribers();
         return cached;
       }
       try {

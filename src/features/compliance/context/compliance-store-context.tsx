@@ -24,7 +24,7 @@ import {
   mapApiComplianceItemToRecord,
   mapUiCertificateTypeToApi,
 } from "@/features/compliance/lib/map-api-compliance";
-import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, IS_MOCK_MODE } from "@/lib/api-client";
 import { adminService, complianceService, propertiesService } from "@/services/api";
 import { useBranch } from "@/hooks/use-branch";
 
@@ -179,7 +179,7 @@ export function ComplianceStoreProvider({
               }
               form.append("branchId", finalBranchId);
               form.append("entityReference", `${code} — ${payload.certificateType}`);
-              const res = await fetch(`${API_BASE_URL}/files`, {
+              const res = await apiFetch(`${API_BASE_URL}/files`, {
                 method: "POST",
                 credentials: "include",
                 body: form,

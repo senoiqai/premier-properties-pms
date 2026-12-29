@@ -9,7 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 import { filesService, notificationsService } from "@/services/api";
 import {
@@ -316,7 +316,7 @@ export function FilesNotificationsProvider({
         if (payload.propertyId) form.append("propertyId", payload.propertyId);
         if (payload.branchId) form.append("branchId", payload.branchId);
         form.append("entityReference", payload.linkedLabel);
-        void fetch(`${API_BASE_URL}/files`, {
+        void apiFetch(`${API_BASE_URL}/files`, {
           method: "POST",
           credentials: "include",
           body: form,

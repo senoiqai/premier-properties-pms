@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 import {
   financeService,
@@ -89,7 +89,7 @@ interface MaintenanceStoreContextValue {
   updatePaymentResponsibility: (
     jobId: string,
     responsibility: PaymentResponsibility
-  ) => void;
+  ) => Promise<void>;
 }
 
 const MaintenanceStoreContext = createContext<MaintenanceStoreContextValue | null>(null);
@@ -421,7 +421,7 @@ export function MaintenanceStoreProvider({
           "entityReference",
           `${targetJob?.ticketId ?? jobId} — ${payload.documentName}`
         );
-        const uploadRes = await fetch(`${API_BASE_URL}/files`, {
+        const uploadRes = await apiFetch(`${API_BASE_URL}/files`, {
           method: "POST",
           credentials: "include",
           body: form,
@@ -594,7 +594,20 @@ export function MaintenanceStoreProvider({
   );
 
   const updatePaymentResponsibility = useCallback(
-    (jobId: string, responsibility: PaymentResponsibility) => {
+    async (jobId: string, responsibility: PaymentResponsibility) => {
+      if (!IS_MOCK_MODE) {
+        const mapped =
+          responsibility === "Landlord Deduction"
+            ? "DEDUCT_FROM_LL"
+            : responsibility === "Agency"
+            ? "PP_PAYS"
+            : "TEAM_SORTED";
+        await maintenanceService.update(jobId, {
+          paymentResponsibility: mapped,
+        });
+        await reloadLive();
+        return;
+      }
       const timestamp = formatCurrentTimestamp();
       setJobs((prev) =>
         prev.map((job) => {
@@ -616,7 +629,7 @@ export function MaintenanceStoreProvider({
         })
       );
     },
-    []
+    [reloadLive]
   );
 
   return (

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { API_BASE_URL, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 import { filesService, landlordsService, propertiesService } from "@/services/api";
 import { mapApiLandlordToRecord } from "@/features/landlords/lib/map-api-landlord";
@@ -51,7 +51,7 @@ async function uploadLandlordFileToBackend(
   form.append("entityReference", meta.entityReference);
   if (meta.branchId) form.append("branchId", meta.branchId);
 
-  const response = await fetch(`${API_BASE_URL}/files`, {
+  const response = await apiFetch(`${API_BASE_URL}/files`, {
     method: "POST",
     credentials: "include",
     body: form,

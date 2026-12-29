@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { API_BASE_URL, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
 import { useBranch } from "@/hooks/use-branch";
 import {
   eSignService,
@@ -59,7 +59,7 @@ async function uploadTenancyAgreementToBackend(
   form.append("propertyId", meta.propertyId);
   form.append("entityReference", meta.entityReference);
 
-  const response = await fetch(`${API_BASE_URL}/files`, {
+  const response = await apiFetch(`${API_BASE_URL}/files`, {
     method: "POST",
     credentials: "include",
     body: form,
