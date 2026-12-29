@@ -125,7 +125,7 @@ interface LandlordsStoreContextValue {
   landlords: LandlordRecord[];
   landlordsReady: boolean;
   getLandlordById: (landlordId: string) => LandlordRecord | undefined;
-  addLandlord: (payload: CreateLandlordPayload) => LandlordRecord;
+  addLandlord: (payload: CreateLandlordPayload) => Promise<LandlordRecord>;
   updateLandlord: (landlordId: string, payload: UpdateLandlordPayload) => Promise<void>;
   setLandlordStatus: (landlordId: string, status: LandlordRecordStatus) => void;
   uploadLandlordDocument: (
@@ -210,7 +210,7 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
   );
 
   const addLandlord = useCallback(
-    (payload: CreateLandlordPayload): LandlordRecord => {
+    async (payload: CreateLandlordPayload): Promise<LandlordRecord> => {
       const nextNum = 149 + landlords.length;
       const code = `L-${String(nextNum).padStart(6, "0")}`;
       const id = code.toLowerCase();
@@ -284,63 +284,62 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
         const branchId =
           branches.find((b) => b.id === activeBranchId)?.id ??
           branches[0]?.id;
-        if (branchId) {
-          const end = new Date();
-          end.setFullYear(end.getFullYear() + 1);
-          void landlordsService
-            .create({
-              name: payload.fullName.trim(),
-              companyName:
-                payload.landlordType === "Company" ? payload.fullName.trim() : null,
-              email: payload.email.trim(),
-              phone: payload.phone.trim(),
-              postalAddress: `${payload.addressLine1.trim()}, ${payload.townCity.trim()} ${payload.postcode.trim()}`,
-              branchId,
-              contractType: "Full Management",
-              contractEndDate: end.toISOString().slice(0, 10),
-              status: "Active",
-              bankDetails: {
-                accountName: payload.accountName.trim(),
-                sortCode: payload.sortCode.trim(),
-                accountNumber: payload.accountNumber.trim(),
-              },
-            })
-            .then(async (created) => {
-              const uploadedDocs: LandlordDocumentRecord[] = [];
-              for (const doc of payload.verificationDocuments ?? []) {
-                if (!doc.file) continue;
-                const uploaded = await uploadLandlordFileToBackend(doc.file, {
-                  name: doc.name,
-                  category: doc.slot,
-                  landlordId: created.id,
-                  entityReference: `${created.code} — ${created.name}`,
-                  branchId,
-                });
-                if (uploaded?.id) {
-                  uploadedDocs.push({
-                    id: uploaded.id,
-                    name: doc.name,
-                    category: doc.slot,
-                    verificationSlot: doc.slot,
-                    uploadedDate: today,
-                    uploadedBy: "Current User",
-                    access: "Confidential",
-                    fileSize: doc.fileSize,
-                    previewUrl:
-                      uploaded.webViewUrl ?? `/api/v1/files/${uploaded.id}/download`,
-                  });
-                }
-              }
-              setLandlords((prev) => [
-                {
-                  ...mapApiLandlordToRecord(created),
-                  documents: uploadedDocs,
-                },
-                ...prev.filter((item) => item.id !== created.id && item.id !== id),
-              ]);
-            })
-            .catch(() => {});
+        if (!branchId) {
+          throw new Error("No branch available to create landlord");
         }
+        const end = new Date();
+        end.setFullYear(end.getFullYear() + 1);
+        const created = await landlordsService.create({
+          name: payload.fullName.trim(),
+          companyName:
+            payload.landlordType === "Company" ? payload.fullName.trim() : null,
+          email: payload.email.trim(),
+          phone: payload.phone.trim(),
+          postalAddress: `${payload.addressLine1.trim()}, ${payload.townCity.trim()} ${payload.postcode.trim()}`,
+          branchId,
+          contractType: "Full Management",
+          contractEndDate: end.toISOString().slice(0, 10),
+          status: "Active",
+          bankDetails: {
+            accountName: payload.accountName.trim(),
+            sortCode: payload.sortCode.trim(),
+            accountNumber: payload.accountNumber.trim(),
+          },
+        });
+        const uploadedDocs: LandlordDocumentRecord[] = [];
+        for (const doc of payload.verificationDocuments ?? []) {
+          if (!doc.file) continue;
+          const uploaded = await uploadLandlordFileToBackend(doc.file, {
+            name: doc.name,
+            category: doc.slot,
+            landlordId: created.id,
+            entityReference: `${created.code} — ${created.name}`,
+            branchId,
+          });
+          if (uploaded?.id) {
+            uploadedDocs.push({
+              id: uploaded.id,
+              name: doc.name,
+              category: doc.slot,
+              verificationSlot: doc.slot,
+              uploadedDate: today,
+              uploadedBy: "Current User",
+              access: "Confidential",
+              fileSize: doc.fileSize,
+              previewUrl:
+                uploaded.webViewUrl ?? `/api/v1/files/${uploaded.id}/download`,
+            });
+          }
+        }
+        const mappedCreated: LandlordRecord = {
+          ...mapApiLandlordToRecord(created),
+          documents: uploadedDocs,
+        };
+        setLandlords((prev) => [
+          mappedCreated,
+          ...prev.filter((item) => item.id !== created.id),
+        ]);
+        return mappedCreated;
       }
 
       setLandlords((prev) => [newRecord, ...prev]);

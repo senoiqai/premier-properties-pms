@@ -128,7 +128,7 @@ export function AddLandlordView() {
 
   const landlordType = useWatch({ control, name: "landlordType" }) ?? "Individual";
 
-  const onSubmit = (values: AddLandlordFormValues) => {
+  const onSubmit = async (values: AddLandlordFormValues) => {
     const tenancyCheck = validateTenancyAssignmentDraft(tenancyDraft);
     if (tenancyCheck.error) {
       setTenancyError(tenancyCheck.error);
@@ -150,37 +150,43 @@ export function AddLandlordView() {
       ];
     });
 
-    const created = addLandlord({
-      landlordType: values.landlordType,
-      fullName: values.fullName,
-      companyRegistrationNumber:
-        values.landlordType === "Company"
-          ? values.companyRegistrationNumber
-          : undefined,
-      primaryContactName:
-        values.landlordType === "Company" ? values.primaryContactName : undefined,
-      email: values.email,
-      phone: values.phone,
-      addressLine1: values.addressLine1,
-      addressLine2: values.addressLine2,
-      townCity: values.townCity,
-      postcode: values.postcode,
-      accountName: values.accountName,
-      bankName: values.bankName,
-      sortCode: values.sortCode,
-      accountNumber: values.accountNumber,
-      tenancyAssignment: tenancyCheck.assignment,
-      verificationDocuments,
-    });
+    try {
+      const created = await addLandlord({
+        landlordType: values.landlordType,
+        fullName: values.fullName,
+        companyRegistrationNumber:
+          values.landlordType === "Company"
+            ? values.companyRegistrationNumber
+            : undefined,
+        primaryContactName:
+          values.landlordType === "Company" ? values.primaryContactName : undefined,
+        email: values.email,
+        phone: values.phone,
+        addressLine1: values.addressLine1,
+        addressLine2: values.addressLine2,
+        townCity: values.townCity,
+        postcode: values.postcode,
+        accountName: values.accountName,
+        bankName: values.bankName,
+        sortCode: values.sortCode,
+        accountNumber: values.accountNumber,
+        tenancyAssignment: tenancyCheck.assignment,
+        verificationDocuments,
+      });
 
-    const docSuffix =
-      verificationDocuments.length > 0
-        ? ` with ${verificationDocuments.length} verification document${verificationDocuments.length > 1 ? "s" : ""}`
-        : "";
-    toast.success(
-      `Landlord ${created.profile.fullName} (${created.landlordCode}) saved${docSuffix}`
-    );
-    router.push(`/landlords/${created.id}`);
+      const docSuffix =
+        verificationDocuments.length > 0
+          ? ` with ${verificationDocuments.length} verification document${verificationDocuments.length > 1 ? "s" : ""}`
+          : "";
+      toast.success(
+        `Landlord ${created.profile.fullName} (${created.landlordCode}) saved${docSuffix}`
+      );
+      router.push(`/landlords/${created.id}`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save landlord to database"
+      );
+    }
   };
 
   const inputClass =

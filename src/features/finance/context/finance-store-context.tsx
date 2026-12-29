@@ -11,7 +11,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
-import { financeService } from "@/services/api";
+import { financeService, propertiesService } from "@/services/api";
 import {
   SAVED_INVOICE_BANK_ACCOUNTS,
   getInvoiceBranchBrand,
@@ -416,7 +416,7 @@ export function FinanceStoreProvider({
     usingApi ? [] : INITIAL_EXPENSE_RECORDS
   );
   const [createdInvoices, setCreatedInvoices] = useState<CreatedInvoiceRecord[]>(
-    INITIAL_CREATED_INVOICES
+    usingApi ? [] : INITIAL_CREATED_INVOICES
   );
   const [savedBankAccounts, setSavedBankAccounts] = useState<SavedBankAccountOption[]>(
     SAVED_INVOICE_BANK_ACCOUNTS
@@ -437,12 +437,56 @@ export function FinanceStoreProvider({
         setRentRecords(rents.map(mapApiRentToUi));
         setPayoutRecords(payouts.map(mapApiPayoutToUi));
         setExpenseRecords(expenses.map(mapApiExpenseToUi));
+        setCreatedInvoices(
+          rents.map((r) => {
+            const resolvedBranch = resolveInvoiceBranchId(
+              activeBranchId === "all" ? "br-east" : activeBranchId,
+              null
+            );
+            const brand = getInvoiceBranchBrand(resolvedBranch);
+            return {
+              id: r.id,
+              reference: r.invoiceNumber,
+              invoiceDate: r.dueDate,
+              dueDate: r.dueDate,
+              propertySource: r.propertyId ? "registered" : "custom",
+              propertyId: r.propertyId || null,
+              propertyCode: r.unitCode ?? "PROP",
+              propertyAddress: r.propertyTitle,
+              customPropertyName: r.propertyId ? null : r.propertyTitle,
+              landlordId: null,
+              landlordName: null,
+              paymentStatus: r.status === "Paid" ? "Paid" : "Pending",
+              branchId: resolvedBranch,
+              branchDisplayName: brand.displayName,
+              recipientName: r.tenantName,
+              recipientAddress: r.propertyTitle,
+              items: [
+                {
+                  description: `Rent / Fee — ${r.propertyTitle}`,
+                  quantity: 1,
+                  unitPrice: r.amountDue,
+                  amount: r.amountDue,
+                },
+              ],
+              subtotal: r.amountDue,
+              total: r.amountDue,
+              bankDetails: {
+                source: "saved" as const,
+                ...SAVED_INVOICE_BANK_ACCOUNTS[0],
+              },
+              createdAt: r.dueDate,
+              persistenceMode: "api",
+            };
+          })
+        );
       })
       .catch(() => {
         if (!active) return;
         setRentRecords([]);
         setPayoutRecords([]);
         setExpenseRecords([]);
+        setCreatedInvoices([]);
       });
     return () => {
       active = false;
@@ -776,6 +820,18 @@ export function FinanceStoreProvider({
       const { netPayable } = calcPayoutTotals(target);
       const today = todayUkLabel();
 
+      if (usingApi) {
+        void financeService
+          .updatePayoutStatus(payoutId, "Paid")
+          .then(() =>
+            financeService.listPayouts(
+              activeBranchId === "all" ? undefined : activeBranchId
+            )
+          )
+          .then((payouts) => setPayoutRecords(payouts.map(mapApiPayoutToUi)))
+          .catch(() => {});
+      }
+
       setPayoutRecords((prev) =>
         prev.map((rec) => {
           if (rec.id !== payoutId) return rec;
@@ -812,7 +868,7 @@ export function FinanceStoreProvider({
 
       return { ok: true };
     },
-    [payoutRecords, isDuplicatePaymentReference]
+    [activeBranchId, isDuplicatePaymentReference, payoutRecords, usingApi]
   );
 
   const addExpense = useCallback(
@@ -884,9 +940,56 @@ export function FinanceStoreProvider({
       };
 
       setExpenseRecords((prev) => [created, ...prev]);
+
+      if (usingApi) {
+        void (async () => {
+          try {
+            const dbProps = await propertiesService.list().catch(() => []);
+            const matchedProp = dbProps.find((p) => p.id === payload.propertyId);
+            const resolvedPropId = matchedProp?.id ?? dbProps[0]?.id ?? "";
+            const resolvedPropTitle =
+              matchedProp?.title ?? prop.propertyName;
+            const mappedCategory =
+              payload.category === "Compliance Certificates"
+                ? "Compliance"
+                : payload.category === "Council / Service Fees"
+                ? "Council Tax"
+                : payload.category === "Utilities"
+                ? "Utilities"
+                : payload.category === "Insurance"
+                ? "Insurance"
+                : "Maintenance";
+            await financeService.createExpense({
+              propertyId: resolvedPropId,
+              propertyTitle: resolvedPropTitle,
+              maintenanceJobId: payload.linkedMaintenanceJobId?.trim() || null,
+              branchId: matchedProp?.branchId ?? "",
+              category: mappedCategory,
+              vendorName: payload.contractorOrPayee.trim(),
+              date: payload.expenseDate,
+              amount: roundCurrency(grossAmount),
+              rechargeableToLandlord: true,
+              status:
+                payload.status === "Paid / Receipted"
+                  ? "Paid"
+                  : payload.status === "Pending"
+                  ? "Pending Approval"
+                  : "Approved",
+              description: payload.description.trim(),
+              updatedAt: new Date().toISOString(),
+            });
+            const fresh = await financeService.listExpenses(
+              activeBranchId === "all" ? undefined : activeBranchId
+            );
+            setExpenseRecords(fresh.map(mapApiExpenseToUi));
+          } catch {
+            // Keep optimistic state if offline
+          }
+        })();
+      }
       return { ok: true };
     },
-    [expenseRecords.length, isDuplicatePaymentReference]
+    [activeBranchId, expenseRecords.length, isDuplicatePaymentReference, usingApi]
   );
 
   const updateExpense = useCallback(
