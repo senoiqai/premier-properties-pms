@@ -1,4 +1,5 @@
 import { requireAuth } from "@/server/auth/session";
+import { prisma } from "@/server/db/prisma";
 import { getStorageProvider } from "@/server/integrations/storage/provider-factory";
 import { created, ok, parseJsonBody, withApiHandler } from "@/server/http/response";
 import { ValidationError } from "@/server/http/errors";
@@ -43,22 +44,48 @@ export const POST = withApiHandler(async (request, _ctx, requestId) => {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const storage = await getStorageProvider(ctx.companyId);
-    const propertyId = (form.get("propertyId") as string | null) ?? null;
-    const ownerId = (form.get("ownerId") as string | null) ?? null;
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawPropertyId = form.get("propertyId") as string | null;
+    const rawOwnerId = form.get("ownerId") as string | null;
+    const rawBranchId = form.get("branchId") as string | null;
+    const propertyId = rawPropertyId && uuidRe.test(rawPropertyId) ? rawPropertyId : null;
+    const ownerId = rawOwnerId && uuidRe.test(rawOwnerId) ? rawOwnerId : null;
     const entityType = (form.get("entityType") as string | null) ?? "Property";
-    const folderId =
-      (form.get("folderId") as string | null) ??
-      (await resolveOwnerFolderId({
-        companyId: ctx.companyId,
-        ownerType: entityType,
-        ownerId,
-        propertyId,
-      }));
+
+    let resolvedBranchId =
+      (rawBranchId && uuidRe.test(rawBranchId) ? rawBranchId : null) ??
+      (ctx.primaryBranchId && uuidRe.test(ctx.primaryBranchId)
+        ? ctx.primaryBranchId
+        : null) ??
+      ctx.allowedBranchIds.find((id) => uuidRe.test(id)) ??
+      null;
+    if (!resolvedBranchId) {
+      const fallbackBranch = await prisma.branch.findFirst({
+        where: { companyId: ctx.companyId },
+        select: { id: true },
+      });
+      resolvedBranchId = fallbackBranch?.id ?? null;
+    }
+
+    let folderId: string | undefined =
+      (form.get("folderId") as string | null) ?? undefined;
+    if (!folderId) {
+      try {
+        folderId = await resolveOwnerFolderId({
+          companyId: ctx.companyId,
+          ownerType: entityType,
+          ownerId,
+          propertyId,
+        });
+      } catch {
+        folderId = undefined;
+      }
+    }
     const uploaded = await storage.upload({
       fileName: file.name,
       mimeType: file.type,
       buffer,
-      folderId: folderId ?? undefined,
+      folderId,
     });
 
     const ext = file.name.split(".").pop()?.toUpperCase();
@@ -78,11 +105,7 @@ export const POST = withApiHandler(async (request, _ctx, requestId) => {
         ownerId,
         entityReference: (form.get("entityReference") as string | null) ?? "",
         propertyId,
-        branchId:
-          (form.get("branchId") as string | null) ||
-          (ctx.primaryBranchId && ctx.primaryBranchId !== "all"
-            ? ctx.primaryBranchId
-            : ctx.allowedBranchIds[0]),
+        branchId: resolvedBranchId,
         fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
         sizeBytes: file.size,
         fileType,

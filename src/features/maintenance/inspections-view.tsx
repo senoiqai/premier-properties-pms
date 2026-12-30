@@ -40,7 +40,11 @@ import {
 import { MAINTENANCE_TABS } from "@/features/maintenance/maintenance-jobs-view";
 import { TenantInspectionsPanel } from "@/features/tenants/components/tenant-inspections-panel";
 import { useTenantsStore } from "@/features/tenants/context/tenants-store-context";
-import { matchesPropertyAddressQuery } from "@/features/tenants/lib/tenant-inspections-types";
+import {
+  matchesPropertyAddressQuery,
+  TENANT_INSPECTION_PHOTO_CATEGORIES,
+  type TenantInspectionPhotoCategory,
+} from "@/features/tenants/lib/tenant-inspections-types";
 import { useBranch } from "@/hooks/use-branch";
 import { usePermissions } from "@/hooks/use-permissions";
 import { inspectionsService, propertiesService, unitsService } from "@/services/api";
@@ -136,6 +140,23 @@ function InspectionsViewContent() {
   const [logFormError, setLogFormError] = useState<string | null>(null);
   const [isSavingLog, setIsSavingLog] = useState(false);
   const issueSeqRef = useRef(0);
+
+  // Complete Scheduled Inspection dialog state (requires summary + 4 property photo categories)
+  const [completeTarget, setCompleteTarget] = useState<Inspection | null>(null);
+  const [completeSummary, setCompleteSummary] = useState("");
+  const [completeCategoryPhotos, setCompleteCategoryPhotos] = useState<
+    Record<TenantInspectionPhotoCategory, StagedPhotoItem[]>
+  >({
+    rooms: [],
+    alarms: [],
+    fire_safety: [],
+    fridge_date: [],
+  });
+  const [completePhotoErrors, setCompletePhotoErrors] = useState<
+    Partial<Record<TenantInspectionPhotoCategory, string | null>>
+  >({});
+  const [completeFormError, setCompleteFormError] = useState<string | null>(null);
+  const [isCompleting, setIsCompleting] = useState(false);
 
   const [formState, setFormState] = useState({
     propertyId: "prop-001",
@@ -437,13 +458,84 @@ function InspectionsViewContent() {
     toast.success(`Inspection ${created.reference} scheduled`);
   };
 
-  const handleComplete = useCallback(async (item: Inspection) => {
-    if (!canWriteInspections) return;
-    const updated = await inspectionsService.updateStatus(item.id, "Completed");
-    setInspections((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-    setManualReviewItem((prev) => (prev?.id === updated.id ? updated : prev));
-    toast.success(`${item.reference} marked as completed`);
-  }, [canWriteInspections]);
+  const handleComplete = useCallback(
+    (item: Inspection) => {
+      if (!canWriteInspections) return;
+      setCompleteTarget(item);
+      setCompleteSummary(
+        item.summary && item.summary !== "Routine inspection scheduled"
+          ? item.summary
+          : ""
+      );
+      setCompleteCategoryPhotos({
+        rooms: [],
+        alarms: [],
+        fire_safety: [],
+        fridge_date: [],
+      });
+      setCompletePhotoErrors({});
+      setCompleteFormError(null);
+    },
+    [canWriteInspections]
+  );
+
+  const handleConfirmComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWriteInspections || !completeTarget) return;
+
+    const cleanSummary = completeSummary.trim();
+    if (!cleanSummary) {
+      setCompleteFormError("Please enter an inspection summary / observations before completing.");
+      return;
+    }
+
+    const missingCategories = TENANT_INSPECTION_PHOTO_CATEGORIES.filter(
+      (cat) => completeCategoryPhotos[cat.id].length === 0
+    );
+    if (missingCategories.length > 0) {
+      setCompleteFormError(
+        `Please upload at least one photo for: ${missingCategories
+          .map((c) => c.shortLabel)
+          .join(", ")}.`
+      );
+      return;
+    }
+
+    setCompleteFormError(null);
+    setIsCompleting(true);
+    try {
+      const updated = await inspectionsService.updateStatus(
+        completeTarget.id,
+        "Completed",
+        { summary: cleanSummary }
+      );
+      const uploadedPhotos = TENANT_INSPECTION_PHOTO_CATEGORIES.flatMap((cat) =>
+        completeCategoryPhotos[cat.id].map(({ id, name, previewUrl, fileSize }) => ({
+          id,
+          name: `${cat.shortLabel}: ${name}`,
+          previewUrl,
+          fileSize,
+        }))
+      );
+      const enriched: Inspection = {
+        ...updated,
+        summary: cleanSummary,
+        photos: uploadedPhotos,
+      };
+      setInspections((prev) =>
+        prev.map((i) => (i.id === enriched.id ? enriched : i))
+      );
+      setManualReviewItem((prev) => (prev?.id === enriched.id ? enriched : prev));
+      toast.success(`${completeTarget.reference} marked as completed`);
+      setCompleteTarget(null);
+    } catch (err) {
+      setCompleteFormError(
+        err instanceof Error ? err.message : "Failed to complete inspection."
+      );
+    } finally {
+      setIsCompleting(false);
+    }
+  };
 
   const tabCounts = useMemo(() => {
     const staff = scopedInspections.filter(isStaffInspection).length;
@@ -1120,6 +1212,140 @@ function InspectionsViewContent() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Complete Scheduled Inspection Dialog (Summary + 4 Required Photo Categories) */}
+      <Dialog
+        open={completeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setCompleteTarget(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          {completeTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  Complete Inspection — {completeTarget.reference}
+                </DialogTitle>
+                <DialogDescription>
+                  {completeTarget.propertyTitle} ({completeTarget.branchName}) · Enter the
+                  inspection summary and upload all 4 required property verification photos.
+                </DialogDescription>
+              </DialogHeader>
+
+              <form onSubmit={handleConfirmComplete} className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="complete-inspection-summary">
+                    Inspection Summary / Observations{" "}
+                    <span className="text-[#DC2626]">*</span>
+                  </Label>
+                  <Textarea
+                    id="complete-inspection-summary"
+                    rows={3}
+                    required
+                    placeholder="Summarise property condition, alarm checks, fire safety status, and any notes..."
+                    value={completeSummary}
+                    onChange={(e) => setCompleteSummary(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-[#E5E0D8] bg-[#FAF8F4]/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-[#0B1F3B]">
+                        Required Property Photos (4 Categories)
+                      </p>
+                      <p className="text-xs text-[#6B7280]">
+                        At least one photo is required in each category before completing.
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-[#0B1F3B] border border-[#E5E0D8]">
+                      {
+                        TENANT_INSPECTION_PHOTO_CATEGORIES.filter(
+                          (cat) => completeCategoryPhotos[cat.id].length > 0
+                        ).length
+                      }{" "}
+                      / 4 uploaded
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {TENANT_INSPECTION_PHOTO_CATEGORIES.map((cat) => {
+                      const catPhotos = completeCategoryPhotos[cat.id];
+                      return (
+                        <div
+                          key={cat.id}
+                          className="rounded-lg border border-[#E5E0D8] bg-white p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Label
+                              htmlFor={`complete-photo-${cat.id}`}
+                              className="text-xs font-semibold text-[#0B1F3B]"
+                            >
+                              {cat.label} <span className="text-[#DC2626]">*</span>
+                            </Label>
+                            <span
+                              className={
+                                catPhotos.length > 0
+                                  ? "rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-medium text-[#15803D]"
+                                  : "rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#B45309]"
+                              }
+                            >
+                              {catPhotos.length > 0
+                                ? `${catPhotos.length} uploaded`
+                                : "Required"}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#6B7280]">
+                            {cat.instruction}
+                          </p>
+                          <MultiPhotoUpload
+                            id={`complete-photo-${cat.id}`}
+                            photos={catPhotos}
+                            onPhotosChange={(next) =>
+                              setCompleteCategoryPhotos((prev) => ({
+                                ...prev,
+                                [cat.id]: next,
+                              }))
+                            }
+                            error={completePhotoErrors[cat.id] ?? null}
+                            onError={(err) =>
+                              setCompletePhotoErrors((prev) => ({
+                                ...prev,
+                                [cat.id]: err,
+                              }))
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {completeFormError && (
+                  <p role="alert" className="text-xs font-medium text-[#DC2626]">
+                    {completeFormError}
+                  </p>
+                )}
+
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setCompleteTarget(null)}
+                    disabled={isCompleting}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="gold" disabled={isCompleting}>
+                    {isCompleting ? "Completing..." : "Mark as Completed"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 

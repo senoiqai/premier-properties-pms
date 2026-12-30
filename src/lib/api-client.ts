@@ -107,6 +107,7 @@ export async function apiRequest<T>(
   const execute = async (): Promise<T> => {
     const response = await fetch(url, {
       ...rest,
+      cache: "no-store",
       credentials: "include",
       headers: {
         "Content-Type": "application/json",

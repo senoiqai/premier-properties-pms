@@ -245,10 +245,17 @@ export const inspectionsService = {
     IS_MOCK_MODE
       ? mockAdapter.inspections.create(input)
       : apiRequest<Inspection>("/inspections", { method: "POST", body: input }),
-  updateStatus: (id: string, status: Inspection["status"]) =>
+  updateStatus: (
+    id: string,
+    status: Inspection["status"],
+    extra?: { summary?: string; findingsCount?: number; overallCondition?: string }
+  ) =>
     IS_MOCK_MODE
       ? mockAdapter.inspections.updateStatus(id, status)
-      : apiRequest<Inspection>(`/inspections/${id}/status`, { method: "PATCH", body: { status } }),
+      : apiRequest<Inspection>(`/inspections/${id}/status`, {
+          method: "PATCH",
+          body: { status, ...extra },
+        }),
 };
 
 export const keysService = {

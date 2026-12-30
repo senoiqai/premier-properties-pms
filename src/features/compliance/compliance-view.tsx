@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -31,6 +31,8 @@ import {
   type RenewalHistoryEntry,
 } from "@/features/compliance/data/compliance-module-data";
 import { useBranch } from "@/hooks/use-branch";
+import { IS_MOCK_MODE } from "@/lib/api-client";
+import { propertiesService } from "@/services/api";
 import { cn } from "@/lib/utils";
 
 type ComplianceTab =
@@ -57,43 +59,94 @@ interface FlattenedRenewalRow {
 
 export function ComplianceView() {
   const { records } = useComplianceStore();
-  const { accessibleBranches, canAccessAllBranches, hasBranchAssignment, activeBranchName } =
-    useBranch();
+  const {
+    accessibleBranches,
+    activeBranchId,
+    canAccessAllBranches,
+    hasBranchAssignment,
+    activeBranchName,
+  } = useBranch();
 
-  const allowedComplianceBranches = useMemo(
-    () =>
-      getAccessibleComplianceBranches(
-        accessibleBranches.map((b) => b.id),
-        canAccessAllBranches,
-        hasBranchAssignment
-      ),
-    [accessibleBranches, canAccessAllBranches, hasBranchAssignment]
-  );
+  const [dbProperties, setDbProperties] = useState<
+    Array<{ propertyId: string; propertyName: string; branch: string; branchId: string }>
+  >([]);
+
+  useEffect(() => {
+    if (IS_MOCK_MODE || !hasBranchAssignment) return;
+    let active = true;
+    propertiesService
+      .list(activeBranchId === "all" ? undefined : activeBranchId)
+      .then((props) => {
+        if (!active) return;
+        setDbProperties(
+          props.map((p) => ({
+            propertyId: p.id,
+            propertyName: p.title || p.code,
+            branch: p.branchName,
+            branchId: p.branchId,
+          }))
+        );
+      })
+      .catch(() => {
+        if (active) setDbProperties([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasBranchAssignment, activeBranchId]);
+
+  const allowedComplianceBranches = useMemo(() => {
+    if (!IS_MOCK_MODE && accessibleBranches.length > 0) {
+      return accessibleBranches.map((b) => b.name);
+    }
+    return getAccessibleComplianceBranches(
+      accessibleBranches.map((b) => b.id),
+      canAccessAllBranches,
+      hasBranchAssignment
+    );
+  }, [accessibleBranches, canAccessAllBranches, hasBranchAssignment]);
 
   const branchScopedRecords = useMemo(() => {
     if (!hasBranchAssignment) return [];
-    if (canAccessAllBranches) return records;
-    const allowedBranchIds = new Set(accessibleBranches.map((b) => b.id));
-    const hasApiBranchIds = records.some((r) => Boolean(r.branchId));
-    if (hasApiBranchIds) {
-      return records.filter((r) => r.branchId && allowedBranchIds.has(r.branchId));
+    let scoped = records;
+    if (!canAccessAllBranches) {
+      const allowedBranchIds = new Set(accessibleBranches.map((b) => b.id));
+      const hasApiBranchIds = records.some((r) => Boolean(r.branchId));
+      if (hasApiBranchIds) {
+        scoped = records.filter((r) => r.branchId && allowedBranchIds.has(r.branchId));
+      } else {
+        const allowedSet = new Set(allowedComplianceBranches);
+        scoped = records.filter((r) => allowedSet.has(r.branch));
+      }
     }
-    const allowedSet = new Set(allowedComplianceBranches);
-    return records.filter((r) => allowedSet.has(r.branch));
+    if (activeBranchId && activeBranchId !== "all") {
+      scoped = scoped.filter(
+        (r) =>
+          r.branchId === activeBranchId ||
+          (!r.branchId && r.branch === activeBranchName)
+      );
+    }
+    return scoped;
   }, [
     records,
     hasBranchAssignment,
     canAccessAllBranches,
     allowedComplianceBranches,
     accessibleBranches,
+    activeBranchId,
+    activeBranchName,
   ]);
 
   const branchScopedProperties = useMemo(() => {
     if (!hasBranchAssignment) return [];
+    if (!IS_MOCK_MODE) {
+      if (dbProperties.length > 0) return dbProperties;
+      return [];
+    }
     if (canAccessAllBranches) return COMPLIANCE_PROPERTIES;
     const allowedSet = new Set(allowedComplianceBranches);
     return COMPLIANCE_PROPERTIES.filter((p) => allowedSet.has(p.branch));
-  }, [hasBranchAssignment, canAccessAllBranches, allowedComplianceBranches]);
+  }, [hasBranchAssignment, canAccessAllBranches, allowedComplianceBranches, dbProperties]);
 
   const [activeTab, setActiveTab] = useState<ComplianceTab>("expiring_soon");
   const [propertyFilter, setPropertyFilter] = useState("All");

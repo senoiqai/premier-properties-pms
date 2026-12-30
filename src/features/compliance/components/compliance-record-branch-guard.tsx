@@ -22,9 +22,13 @@ import { useBranch } from "@/hooks/use-branch";
 export function getAccessibleComplianceBranches(
   accessibleBranchIds: string[],
   canAccessAllBranches: boolean,
-  hasBranchAssignment: boolean
+  hasBranchAssignment: boolean,
+  accessibleBranchNames?: string[]
 ): ComplianceBranch[] {
   if (!hasBranchAssignment) return [];
+  if (accessibleBranchNames && accessibleBranchNames.length > 0) {
+    return Array.from(new Set(accessibleBranchNames));
+  }
   if (canAccessAllBranches) return [...COMPLIANCE_BRANCHES];
   const allowed = new Set<ComplianceBranch>();
   for (const id of accessibleBranchIds) {
@@ -50,10 +54,16 @@ export function ComplianceRecordBranchGuard({
 
   if (!record) return <>{children}</>;
 
+  const allowedBranchIds = accessibleBranches.map((b) => b.id);
+  if (record.branchId && allowedBranchIds.includes(record.branchId)) {
+    return <>{children}</>;
+  }
+
   const allowedBranches = getAccessibleComplianceBranches(
-    accessibleBranches.map((b) => b.id),
+    allowedBranchIds,
     canAccessAllBranches,
-    hasBranchAssignment
+    hasBranchAssignment,
+    accessibleBranches.map((b) => b.name)
   );
 
   if (!allowedBranches.includes(record.branch)) {

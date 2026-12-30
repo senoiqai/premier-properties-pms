@@ -10,12 +10,7 @@ import {
 } from "@/features/compliance/data/compliance-module-data";
 
 function mapBranchLabel(branchName: string): ComplianceBranch {
-  const lower = branchName.toLowerCase();
-  if (lower.includes("essex") || lower.includes("dagenham") || lower.includes("barking")) {
-    return "Essex";
-  }
-  if (lower.includes("kent")) return "Kent";
-  return "London";
+  return branchName?.trim() || "Premier Properties Stratford";
 }
 
 function mapCertificateLabel(certificateType: string): string {

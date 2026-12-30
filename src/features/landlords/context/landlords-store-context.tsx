@@ -334,7 +334,18 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
         const mappedCreated: LandlordRecord = {
           ...mapApiLandlordToRecord(created),
           documents: uploadedDocs,
+          tenancyAssignment: payload.tenancyAssignment ?? null,
         };
+        if (
+          payload.tenancyAssignment?.propertyId &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            payload.tenancyAssignment.propertyId
+          )
+        ) {
+          await propertiesService
+            .update(payload.tenancyAssignment.propertyId, { landlordId: created.id })
+            .catch(() => {});
+        }
         setLandlords((prev) => [
           mappedCreated,
           ...prev.filter((item) => item.id !== created.id),
@@ -377,6 +388,16 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
           status: payload.status === "Archived" ? "Inactive" : "Active",
           ...(matchedBranch ? { branchId: matchedBranch.id } : {}),
         });
+        if (
+          payload.tenancyAssignment?.propertyId &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            payload.tenancyAssignment.propertyId
+          )
+        ) {
+          await propertiesService
+            .update(payload.tenancyAssignment.propertyId, { landlordId })
+            .catch(() => {});
+        }
       }
       setLandlords((prev) =>
         prev.map((item) => {

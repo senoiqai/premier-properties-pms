@@ -1,4 +1,4 @@
-import { API_BASE_URL, apiFetch, apiRequest, IS_MOCK_MODE } from "@/lib/api-client";
+import { API_BASE_URL, apiFetch, apiRequest, invalidateApiCache, IS_MOCK_MODE } from "@/lib/api-client";
 import { filesService, propertiesService } from "@/services/api";
 import { mapApiDocumentToCanonical } from "@/features/documents/lib/map-api-document";
 import {
@@ -143,6 +143,22 @@ const SUPPORTED_OCCUPANCY_STATUSES = new Set<RentableOccupancyStatus>([
 ]);
 
 function createInitialSessionStore(): CanonicalPortfolioStore {
+  if (!IS_MOCK_MODE) {
+    return {
+      buildingGroups: [],
+      properties: [],
+      tenants: [],
+      leases: [],
+      payments: [],
+      maintenanceJobs: [],
+      inspections: [],
+      keys: [],
+      complianceItems: [],
+      expenses: [],
+      documents: [],
+      manifest: MIGRATION_MANIFEST,
+    };
+  }
   return {
     buildingGroups: structuredClone(CANONICAL_PORTFOLIO_STORE.buildingGroups),
     properties: structuredClone(CANONICAL_PORTFOLIO_STORE.properties),
@@ -691,6 +707,8 @@ export const canonicalPropertiesService = {
         }
       }
       liveDocuments = [...createdDocuments, ...liveDocuments];
+      invalidateApiCache("/properties");
+      inFlightRefreshByBranch.clear();
       applyLiveStoreOverlay();
       notifySubscribers();
       return {
@@ -923,6 +941,12 @@ export const canonicalPropertiesService = {
       const updated = await apiRequest<Property>(`/properties/${propertyId}`, {
         method: "PATCH",
         body: {
+          title:
+            patch.addressLine1 && patch.city && patch.postcode
+              ? patch.unitLabel
+                ? `${patch.unitLabel}, ${patch.addressLine1}, ${patch.city} ${patch.postcode.toUpperCase()}`
+                : `${patch.addressLine1}, ${patch.city} ${patch.postcode.toUpperCase()}`
+              : undefined,
           addressLine1: patch.addressLine1,
           city: patch.city,
           postcode: patch.postcode,
@@ -960,6 +984,8 @@ export const canonicalPropertiesService = {
         liveBuildingGroups
       );
       const property = liveProperties.find((p) => p.id === mapped.id) ?? mapped;
+      invalidateApiCache("/properties");
+      inFlightRefreshByBranch.clear();
       applyLiveStoreOverlay();
       notifySubscribers();
       return property;

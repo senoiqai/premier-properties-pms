@@ -44,6 +44,8 @@ services:
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_API_BASE_URL: /api/v1
       NEXT_PUBLIC_USE_MOCK_DATA: "false"
+    volumes:
+      - local_storage:/app/.local-storage
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,6 +68,8 @@ services:
       REDIS_URL: redis://redis:6379
       NEXT_PUBLIC_USE_MOCK_DATA: "false"
       BULL_BOARD_PORT: "3001"
+    volumes:
+      - local_storage:/app/.local-storage
     depends_on:
       postgres:
         condition: service_healthy
@@ -74,3 +78,4 @@ services:
 
 volumes:
   pgdata:
+  local_storage:

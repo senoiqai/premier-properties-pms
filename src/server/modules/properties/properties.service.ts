@@ -179,6 +179,15 @@ type PropertyWithRelations = Prisma.PropertyGetPayload<{
     images: true;
     tenants: { where: { status: "ACTIVE" }; take: 1 };
     complianceRecords: { select: { certificateType: true } };
+    maintenanceJobs: {
+      where: {
+        deletedAt: null;
+        status: { notIn: ["COMPLETED", "CANCELLED"] };
+        priority: { in: ["EMERGENCY", "CRITICAL"] };
+      };
+      select: { id: true };
+      take: 1;
+    };
     _count: {
       select: {
         units: { where: { deletedAt: null } };
@@ -233,7 +242,7 @@ export function mapPropertyDto(p: PropertyWithRelations) {
     landlordId: p.landlordId ?? "",
     landlordName: p.landlord?.name ?? "Unassigned",
     hasRepair: p.hasRepair || p._count.maintenanceJobs > 0,
-    hasComplaint: p.hasComplaint,
+    hasComplaint: p.hasComplaint || (p.maintenanceJobs?.length ?? 0) > 0,
     documentTypes: Array.from(
       new Set(p.complianceRecords.map((c) => c.certificateType))
     ),
@@ -284,6 +293,15 @@ const PROPERTY_INCLUDE = {
         },
       },
     },
+  },
+  maintenanceJobs: {
+    where: {
+      deletedAt: null,
+      status: { notIn: ["COMPLETED" as const, "CANCELLED" as const] },
+      priority: { in: ["EMERGENCY" as const, "CRITICAL" as const] },
+    },
+    select: { id: true },
+    take: 1,
   },
 } satisfies Prisma.PropertyInclude;
 

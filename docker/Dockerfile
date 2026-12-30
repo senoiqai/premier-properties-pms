@@ -5,6 +5,7 @@ RUN corepack enable && corepack prepare pnpm@11.18.0 --activate
 
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY prisma ./prisma/
 RUN pnpm install --frozen-lockfile
 
 FROM base AS builder

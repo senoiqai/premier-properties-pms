@@ -446,9 +446,16 @@ export async function createMaintenanceJob(
       },
     });
 
+    const isEmergency =
+      priority === MaintenancePriority.EMERGENCY ||
+      priority === MaintenancePriority.CRITICAL;
+
     await tx.property.update({
       where: { id: property.id },
-      data: { hasRepair: true },
+      data: {
+        hasRepair: true,
+        ...(isEmergency ? { hasComplaint: true } : {}),
+      },
     });
 
     if (priority === MaintenancePriority.EMERGENCY || priority === MaintenancePriority.CRITICAL) {
@@ -579,16 +586,29 @@ export async function updateMaintenanceJob(
     }
 
     if (existing.propertyId && (nextStatus === "COMPLETED" || nextStatus === "CANCELLED")) {
-      const remainingOpen = await tx.maintenanceJob.count({
-        where: {
-          propertyId: existing.propertyId,
-          deletedAt: null,
-          status: { notIn: ["COMPLETED", "CANCELLED"] },
-        },
-      });
+      const [remainingOpen, remainingEmergency] = await Promise.all([
+        tx.maintenanceJob.count({
+          where: {
+            propertyId: existing.propertyId,
+            deletedAt: null,
+            status: { notIn: ["COMPLETED", "CANCELLED"] },
+          },
+        }),
+        tx.maintenanceJob.count({
+          where: {
+            propertyId: existing.propertyId,
+            deletedAt: null,
+            status: { notIn: ["COMPLETED", "CANCELLED"] },
+            priority: { in: [MaintenancePriority.EMERGENCY, MaintenancePriority.CRITICAL] },
+          },
+        }),
+      ]);
       await tx.property.update({
         where: { id: existing.propertyId },
-        data: { hasRepair: remainingOpen > 0 },
+        data: {
+          hasRepair: remainingOpen > 0,
+          hasComplaint: remainingEmergency > 0,
+        },
       });
     }
 

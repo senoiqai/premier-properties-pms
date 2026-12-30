@@ -4,7 +4,7 @@ export type ComplianceExpiryStatus =
   | "Upcoming"
   | "Expiring Soon"
   | "Expired / Overdue";
-export type ComplianceBranch = "London" | "Essex" | "Kent";
+export type ComplianceBranch = string;
 
 export type ReminderOffsetDays = 90 | 60 | 30 | 14 | 7 | 0;
 
