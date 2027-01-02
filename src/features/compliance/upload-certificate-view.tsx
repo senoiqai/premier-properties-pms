@@ -111,7 +111,7 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
       propertyId: string;
       propertyName: string;
       branchId: string;
-      branch: "London" | "Essex" | "Kent";
+      branch: string;
       units: string[];
       defaultLandlord: string;
     }>
@@ -125,22 +125,14 @@ function UploadCertificateViewContent({ recordId }: { recordId?: string }) {
       .then((items) => {
         if (!active) return;
         setDbProperties(
-          items.map((p) => {
-            const b = p.branchName ?? "";
-            const mappedBranch: "London" | "Essex" | "Kent" = b.includes("Essex")
-              ? "Essex"
-              : b.includes("Kent")
-              ? "Kent"
-              : "London";
-            return {
-              propertyId: p.id,
-              propertyName: p.title,
-              branchId: p.branchId,
-              branch: mappedBranch,
-              units: ["Whole Property"],
-              defaultLandlord: p.landlordName ?? "",
-            };
-          })
+          items.map((p) => ({
+            propertyId: p.id,
+            propertyName: p.title,
+            branchId: p.branchId,
+            branch: p.branchName?.trim() || "Premier Properties Stratford",
+            units: ["Whole Property"],
+            defaultLandlord: p.landlordName ?? "",
+          }))
         );
       })
       .catch(() => {});

@@ -418,10 +418,17 @@ export function derivePropertyMetrics(
 
   return {
     propertyId,
-    openMaintenanceCount: openPropertyJobs.length,
+    openMaintenanceCount: Math.max(
+      openPropertyJobs.length,
+      property.openMaintenanceCount ?? 0
+    ),
     buildingOpenMaintenanceCount: openBuildingJobs.length,
-    hasRepair: openPropertyJobs.length > 0 || openBuildingJobs.length > 0,
+    hasRepair:
+      Boolean(property.hasRepair) ||
+      openPropertyJobs.length > 0 ||
+      openBuildingJobs.length > 0,
     hasComplaint:
+      Boolean(property.hasComplaint) ||
       openPropertyJobs.some((j) => j.priority === "Emergency") ||
       openBuildingJobs.some((j) => j.priority === "Emergency"),
     documentTypes: Array.from(documentTypeSet),

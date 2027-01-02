@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type {
   CreateFolderInput,
@@ -14,17 +15,46 @@ import type {
 export class LocalDevStorageProvider implements DocumentStorageProvider {
   public readonly providerName = "LOCAL_DEV" as const;
   private readonly baseDir = path.join(process.cwd(), ".local-storage");
+  private readonly fallbackDir = path.join(os.tmpdir(), "premier-properties-storage");
+
+  private async resolveWritableDir(): Promise<string> {
+    try {
+      await fs.mkdir(this.baseDir, { recursive: true });
+      await fs.access(this.baseDir, fs.constants.W_OK);
+      return this.baseDir;
+    } catch {
+      await fs.mkdir(this.fallbackDir, { recursive: true });
+      return this.fallbackDir;
+    }
+  }
+
+  private async resolveExistingFile(providerFileId: string): Promise<string> {
+    const primary = path.join(this.baseDir, providerFileId);
+    try {
+      await fs.access(primary);
+      return primary;
+    } catch {
+      return path.join(this.fallbackDir, providerFileId);
+    }
+  }
 
   async createFolder(input: CreateFolderInput): Promise<StoredFolder> {
+    const dir = await this.resolveWritableDir();
     const folderId = `local-folder-${crypto.randomUUID()}`;
-    await fs.mkdir(path.join(this.baseDir, folderId), { recursive: true });
+    await fs.mkdir(path.join(dir, folderId), { recursive: true });
     return { providerFolderId: folderId, name: input.name };
   }
 
   async upload(input: UploadInput): Promise<StoredDocument> {
-    await fs.mkdir(this.baseDir, { recursive: true });
     const fileId = `local-${crypto.randomUUID()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    await fs.writeFile(path.join(this.baseDir, fileId), input.buffer);
+    let dir = await this.resolveWritableDir();
+    try {
+      await fs.writeFile(path.join(dir, fileId), input.buffer);
+    } catch {
+      dir = this.fallbackDir;
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, fileId), input.buffer);
+    }
     const checksum = crypto.createHash("sha256").update(input.buffer).digest("hex");
     return {
       providerFileId: fileId,
@@ -38,7 +68,8 @@ export class LocalDevStorageProvider implements DocumentStorageProvider {
   }
 
   async getMetadata(providerFileId: string): Promise<StoredDocument> {
-    const stat = await fs.stat(path.join(this.baseDir, providerFileId));
+    const filePath = await this.resolveExistingFile(providerFileId);
+    const stat = await fs.stat(filePath);
     return {
       providerFileId,
       name: providerFileId,
@@ -54,11 +85,13 @@ export class LocalDevStorageProvider implements DocumentStorageProvider {
   }
 
   async download(providerFileId: string): Promise<Buffer> {
-    return fs.readFile(path.join(this.baseDir, providerFileId));
+    const filePath = await this.resolveExistingFile(providerFileId);
+    return fs.readFile(filePath);
   }
 
   async delete(providerFileId: string): Promise<void> {
     await fs.rm(path.join(this.baseDir, providerFileId), { force: true });
+    await fs.rm(path.join(this.fallbackDir, providerFileId), { force: true });
   }
 }
 

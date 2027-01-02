@@ -34,16 +34,32 @@ export function mapApiLandlordToRecord(
   properties: Property[] = [],
   documents: DocumentFile[] = []
 ): LandlordRecord {
-  const linked = properties
-    .filter((property) => property.landlordId === landlord.id)
-    .map((property) => ({
-      propertyId: property.id,
-      propertyAddress: `${property.addressLine1}, ${property.city} ${property.postcode}`,
-      propertyType:
-        property.type === "Commercial" ? ("Flat" as const) : property.type,
-      branch: inferBranchFromAddress(property.city, property.postcode),
-      guaranteedRentStatus: "None" as const,
-    }));
+  const linkedPropertiesRaw = properties.filter(
+    (property) => property.landlordId === landlord.id
+  );
+  const linked = linkedPropertiesRaw.map((property) => ({
+    propertyId: property.id,
+    propertyAddress: `${property.addressLine1}, ${property.city} ${property.postcode}`,
+    propertyType:
+      property.type === "Commercial" ? ("Flat" as const) : property.type,
+    branch: inferBranchFromAddress(property.city, property.postcode),
+    guaranteedRentStatus: "None" as const,
+  }));
+
+  const primaryProp = linkedPropertiesRaw[0];
+  const tenancyAssignment = primaryProp
+    ? {
+        tenantType: (primaryProp.lettingCategory === "Council"
+          ? "Council"
+          : "Private") as "Council" | "Private",
+        propertyId: primaryProp.id,
+        propertyAddress: `${primaryProp.addressLine1}, ${primaryProp.city} ${primaryProp.postcode}`,
+        unitId: null,
+        unitLabel: null,
+        moveInDate: primaryProp.createdAt ? primaryProp.createdAt.slice(0, 10) : null,
+        leaseEndDate: landlord.contractEndDate ?? null,
+      }
+    : null;
 
   const address = landlord.postalAddress?.trim() || landlord.branchName;
 
@@ -71,6 +87,7 @@ export function mapApiLandlordToRecord(
       confidential: true,
     },
     linkedProperties: linked,
+    tenancyAssignment,
     guaranteedRentAgreement: {
       contractStartDate: landlord.contractEndDate,
       contractEndDate: landlord.contractEndDate,

@@ -181,6 +181,9 @@ export interface RentableProperty {
   rentStartDate?: string | null;
   depositAmount?: number | null;
   vacantSinceDate?: string | null;
+  hasRepair?: boolean;
+  hasComplaint?: boolean;
+  openMaintenanceCount?: number;
   landlordId?: string | null;
   landlordName?: string | null;
   heroImage?: string | null;

@@ -315,15 +315,20 @@ export async function createDocumentMetadata(
   const provider = await getStorageProvider(ctx.companyId);
   const providerFileId =
     input.providerFileId || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const providerFolderId =
-    input.providerFolderId ??
-    (await resolveOwnerFolderId({
-      companyId: ctx.companyId,
-      ownerType: input.entityType,
-      ownerId: input.ownerId,
-      propertyId: input.propertyId,
-    })) ??
-    null;
+  let providerFolderId: string | null = input.providerFolderId ?? null;
+  if (!providerFolderId) {
+    try {
+      providerFolderId =
+        (await resolveOwnerFolderId({
+          companyId: ctx.companyId,
+          ownerType: input.entityType,
+          ownerId: input.ownerId,
+          propertyId: input.propertyId,
+        })) ?? null;
+    } catch {
+      providerFolderId = null;
+    }
+  }
 
   const created = await withTransaction(async (tx) => {
     const doc = await tx.document.create({

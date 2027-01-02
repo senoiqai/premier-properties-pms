@@ -177,7 +177,7 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
     const branchId = activeBranchId === "all" ? undefined : activeBranchId;
     Promise.all([
       landlordsService.list(branchId),
-      propertiesService.list(branchId),
+      propertiesService.list(),
       filesService.list(branchId).catch(() => []),
     ])
       .then(([rows, properties, documents]) => {
@@ -331,21 +331,25 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
             });
           }
         }
-        const mappedCreated: LandlordRecord = {
-          ...mapApiLandlordToRecord(created),
-          documents: uploadedDocs,
-          tenancyAssignment: payload.tenancyAssignment ?? null,
-        };
         if (
           payload.tenancyAssignment?.propertyId &&
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
             payload.tenancyAssignment.propertyId
           )
         ) {
-          await propertiesService
-            .update(payload.tenancyAssignment.propertyId, { landlordId: created.id })
-            .catch(() => {});
+          await propertiesService.update(payload.tenancyAssignment.propertyId, {
+            landlordId: created.id,
+          });
         }
+        const allProps = await propertiesService.list().catch(() => []);
+        const mappedCreated: LandlordRecord = {
+          ...mapApiLandlordToRecord(created, allProps),
+          documents: uploadedDocs,
+          tenancyAssignment:
+            payload.tenancyAssignment ??
+            mapApiLandlordToRecord(created, allProps).tenancyAssignment ??
+            null,
+        };
         setLandlords((prev) => [
           mappedCreated,
           ...prev.filter((item) => item.id !== created.id),
@@ -394,9 +398,9 @@ export function LandlordsStoreProvider({ children }: { children: React.ReactNode
             payload.tenancyAssignment.propertyId
           )
         ) {
-          await propertiesService
-            .update(payload.tenancyAssignment.propertyId, { landlordId })
-            .catch(() => {});
+          await propertiesService.update(payload.tenancyAssignment.propertyId, {
+            landlordId,
+          });
         }
       }
       setLandlords((prev) =>
